@@ -158,3 +158,41 @@ def test_bug6_recover_stale_documents_atomically_reingests_old_uploaded_and_proc
         assert refreshed_stale["chunk_count"] >= 1
     finally:
         get_settings.cache_clear()
+
+
+def test_bug7_long_paragraph_splits_on_sentence_word_boundaries_with_overlap() -> None:
+    from app.rag.ingestion.chunker import MarkdownSectionChunker
+
+    sentences = [
+        f"Sentence {i:03d} explains enterprise governance and compliance controls in detail."
+        for i in range(1, 90)
+    ]
+    long_para = " ".join(sentences)
+    assert len(long_para) > 6000
+
+    chunker = MarkdownSectionChunker(max_chunk_size=500, chunk_overlap=80)
+    chunks = chunker.chunk_document(
+        document_id="doc_long",
+        document_version_id="v1",
+        source="long_para.md",
+        title="Long Doc",
+        text=long_para,
+    )
+    assert len(chunks) >= 12
+    assert all(len(ch.content) <= 500 for ch in chunks)
+    # Adjacent chunks should share trailing-word overlap from the previous chunk
+    tail_tokens = set(chunks[0].content[-80:].split())
+    head_tokens = set(chunks[1].content[:100].split())
+    assert tail_tokens & head_tokens
+
+    # Very long single token-dense sentence without punctuation still splits cleanly <= max_chunk_size
+    word_soup = " ".join(f"word{i:04d}" for i in range(250))
+    soup_chunks = chunker.chunk_document(
+        document_id="doc_soup",
+        document_version_id="v1",
+        source="soup.txt",
+        title="Soup",
+        text=word_soup,
+    )
+    assert len(soup_chunks) >= 4
+    assert all(len(ch.content) <= 500 for ch in soup_chunks)
