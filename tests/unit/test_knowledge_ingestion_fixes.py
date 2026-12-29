@@ -218,3 +218,48 @@ def test_bug8_cp1252_csv_and_txt_supported_while_binary_rejected() -> None:
         extract_text_from_bytes("fake.csv", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x01\x02\x03\x04")
     with pytest.raises(UnsupportedFileError):
         extract_text_from_bytes("fake.txt", bytes(range(1, 32)) * 4)
+
+
+def test_bug9_xlsx_multisheet_extraction_and_zip_import(tmp_path, monkeypatch) -> None:
+    import zipfile
+    import openpyxl
+    from app.config.settings import get_settings
+    from app.rag.ingestion.loader import ALLOWED_EXTENSIONS, extract_text_from_bytes
+
+    assert ".xlsx" in ALLOWED_EXTENSIONS
+
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = "EnterpriseDeals"
+    ws1.append(["Company", "Seats", "ARR"])
+    ws1.append(["Northstar Health", 120, 144000])
+    ws2 = wb.create_sheet("Contacts")
+    ws2.append(["Name", "Role"])
+    ws2.append(["Asha Verma", "VP Engineering"])
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+    xlsx_bytes = xlsx_buf.getvalue()
+
+    extracted = extract_text_from_bytes("pipeline.xlsx", xlsx_bytes)
+    assert "## EnterpriseDeals" in extracted
+    assert "Company = Northstar Health | Seats = 120 | ARR = 144000" in extracted
+    assert "## Contacts" in extracted
+    assert "Name = Asha Verma | Role = VP Engineering" in extracted
+
+    db_path = (tmp_path / "bug9.db").as_posix()
+    monkeypatch.setenv("API_DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    get_settings.cache_clear()
+    try:
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            zf.writestr("Northstar/pipeline.xlsx", xlsx_bytes)
+
+        res = KnowledgeService().import_zip(
+            organization_id="org_b9", user_id="u1", zip_bytes=zbuf.getvalue()
+        )
+        assert len(res["documents"]) == 1
+        assert res["documents"][0]["status"] == "indexed"
+        assert res["documents"][0]["chunk_count"] >= 2
+    finally:
+        get_settings.cache_clear()

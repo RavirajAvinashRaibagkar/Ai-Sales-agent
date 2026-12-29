@@ -344,7 +344,7 @@ export function Documents() {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".md,.txt,.pdf,.docx,.csv,.json"
+            accept=".md,.txt,.pdf,.docx,.csv,.xlsx,.json"
             className="hidden"
             onChange={(e) => {
               handleFilesSelected(e.target.files);
@@ -408,7 +408,7 @@ export function Documents() {
             <span>
               Drag &amp; drop{" "}
               <span className="font-medium">
-                .md, .txt, .pdf, .docx, .csv, .json
+                .md, .txt, .pdf, .docx, .csv, .xlsx, .json
               </span>{" "}
               files here (max 10 MB)
             </span>
@@ -665,8 +665,9 @@ export function Documents() {
                 <option value="md">Markdown</option>
                 <option value="pdf">PDF</option>
                 <option value="docx">DOCX</option>
-                <option value="txt">TXT</option>
                 <option value="csv">CSV</option>
+                <option value="xlsx">XLSX</option>
+                <option value="txt">TXT</option>
                 <option value="json">JSON</option>
               </Select>
               <Select

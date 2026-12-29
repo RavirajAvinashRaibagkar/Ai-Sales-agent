@@ -111,7 +111,7 @@ async def test_500_row_csv_ingestion_retrieval_and_intelligence_prompt(
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("Portfolio/accounts_500.csv", csv_bytes)
-        zf.writestr("Portfolio/ignored.xlsx", b"binary-excel")
+        zf.writestr("Portfolio/ignored.exe", b"MZ-binary")
         zf.writestr("Portfolio/bad_encoding.csv", b"Company,Note\nCafe,\x81\x8d\x8f\x90\x9d")
 
     service = KnowledgeService()
@@ -127,8 +127,8 @@ async def test_500_row_csv_ingestion_retrieval_and_intelligence_prompt(
     assert doc["chunk_count"] > 10
 
     skipped_map = {item["filename"]: item["reason"] for item in report["skipped"]}
-    assert "Portfolio/ignored.xlsx" in skipped_map
-    assert ".xlsx" in skipped_map["Portfolio/ignored.xlsx"]
+    assert "Portfolio/ignored.exe" in skipped_map
+    assert ".exe" in skipped_map["Portfolio/ignored.exe"]
     assert "Portfolio/bad_encoding.csv" in skipped_map
     assert "UTF-8" in skipped_map["Portfolio/bad_encoding.csv"]
 

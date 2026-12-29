@@ -14,6 +14,7 @@ ALLOWED_EXTENSIONS: dict[str, str] = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".csv": "text/csv",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".json": "application/json",
 }
 
@@ -70,10 +71,10 @@ def detect_and_validate_file(filename: str, content: bytes) -> tuple[str, str]:
     if ext == ".pdf":
         if not content.startswith(b"%PDF-"):
             raise UnsupportedFileError("File extension is .pdf but magic bytes do not match PDF")
-    elif ext == ".docx":
+    elif ext in {".docx", ".xlsx"}:
         if not content.startswith(b"PK\x03\x04"):
             raise UnsupportedFileError(
-                "File extension is .docx but magic bytes do not match DOCX/ZIP"
+                f"File extension is {ext} but magic bytes do not match Office Open XML/ZIP"
             )
     else:
         text = _decode_text_payload(filename, content, ext)
@@ -140,6 +141,36 @@ def _extract_raw_text_from_bytes(filename: str, content: bytes) -> str:
                     parts.append(row_text)
         return "\n\n".join(parts)
 
+    if ext == ".xlsx":
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        try:
+            sections: list[str] = []
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                rows = [
+                    ["" if cell is None else str(cell).strip() for cell in row]
+                    for row in ws.iter_rows(values_only=True)
+                ]
+                non_empty_rows = [r for r in rows if any(r)]
+                if not non_empty_rows:
+                    continue
+                if len(non_empty_rows) == 1:
+                    row_line = " | ".join(c for c in non_empty_rows[0] if c)
+                    sections.append(f"## {sheet_name}\n\n{row_line}")
+                    continue
+                header = [h or f"col_{i + 1}" for i, h in enumerate(non_empty_rows[0])]
+                records = [
+                    " | ".join(f"{name} = {cell}" for name, cell in zip(header, row) if cell)
+                    for row in non_empty_rows[1:]
+                ]
+                if records:
+                    sections.append(f"## {sheet_name}\n\n" + "\n\n".join(records))
+            return "\n\n".join(sections)
+        finally:
+            wb.close()
+
     raise UnsupportedFileError(f"Unsupported extension: {ext}")
 
 
@@ -192,7 +223,7 @@ class DocumentLoader:
             return []
 
         docs = []
-        for ext in ("*.md", "*.txt", "*.pdf", "*.docx", "*.csv", "*.json"):
+        for ext in ("*.md", "*.txt", "*.pdf", "*.docx", "*.csv", "*.xlsx", "*.json"):
             for f in sorted(path.glob(ext)):
                 docs.append(DocumentLoader.load_file(f))
         return docs
