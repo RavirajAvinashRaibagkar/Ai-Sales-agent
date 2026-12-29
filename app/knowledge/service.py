@@ -789,15 +789,7 @@ class KnowledgeService:
                 scored.append((is_company_match, score, ch))
 
         if not scored:
-            # Fallback to top chunks in matched folder or general folder
-            scored = [
-                (
-                    ch.folder_id in matched_folder_ids,
-                    0.25 if ch.folder_id in matched_folder_ids else 0.1,
-                    ch,
-                )
-                for ch in chunks
-            ]
+            return []
 
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
         top = scored[:limit]

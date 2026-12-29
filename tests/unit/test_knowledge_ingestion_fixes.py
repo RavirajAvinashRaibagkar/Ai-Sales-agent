@@ -379,3 +379,51 @@ def test_bug11_missing_local_file_returns_clear_upload_again_error(tmp_path, mon
     finally:
         get_settings.cache_clear()
 
+
+def test_bug12_search_org_knowledge_returns_empty_on_no_match_triggering_self_rag_fallback(
+    tmp_path, monkeypatch
+):
+    """Bug 12: unrelated query must not return non-matching chunks, letting fallback + Self-RAG run."""
+    import asyncio
+    from app.config.settings import get_settings
+    from app.tools.rag.tool import RAGTool
+
+    db_path = (tmp_path / "bug12.db").as_posix()
+    monkeypatch.setenv("API_DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("RAG_STORAGE_BACKEND", "memory")
+    get_settings.cache_clear()
+    try:
+        service = KnowledgeService()
+        doc = service.save_uploaded_document(
+            organization_id="org_b12",
+            user_id="u1",
+            filename="acme_pricing.txt",
+            raw_bytes=b"Acme Widget enterprise pricing starts at 500 dollars per year.",
+            folder_name="Acme",
+        )
+        service.ingest_document(doc["id"], "org_b12", sync_lead=False)
+
+        hits = service.search_org_knowledge(
+            organization_id="org_b12",
+            query="quantum astrophysics superconductor",
+            limit=5,
+        )
+        assert hits == []
+
+        rag_tool = RAGTool()
+        result = asyncio.run(
+            rag_tool.search(
+                query="quantum astrophysics superconductor",
+                organization_id="org_b12",
+                limit=5,
+            )
+        )
+        assert result.data["evidence"] == []
+        assert result.data["is_sufficient"] is False
+    finally:
+        get_settings.cache_clear()
+
+
