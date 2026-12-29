@@ -15,6 +15,7 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import AuthUser, get_current_user, require_role
 from app.knowledge.service import PayloadTooLargeError, knowledge_service
@@ -55,7 +56,7 @@ def create_folder(
             user_id=current_user.user_id,
         )
         return {"folder": folder}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -72,7 +73,7 @@ def rename_folder(
             current_user.organization_id, folder_id, payload.name
         )
         return {"folder": folder}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -91,7 +92,7 @@ def delete_folder(
     try:
         knowledge_service.delete_folder(current_user.organization_id, folder_id)
         return {"status": "deleted"}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -107,31 +108,49 @@ async def upload_documents(
         raise HTTPException(status_code=400, detail="At least one file is required")
 
     created: list[dict] = []
+    skipped: list[dict[str, str]] = []
+    first_error: tuple[int, str] | None = None
+
     for upload in files:
+        filename = upload.filename or "document.txt"
         raw = await upload.read()
         try:
             doc = knowledge_service.save_uploaded_document(
                 organization_id=current_user.organization_id,
                 user_id=current_user.user_id,
-                filename=upload.filename or "document.txt",
+                filename=filename,
                 raw_bytes=raw,
                 folder_id=folder_id,
                 folder_name=folder_name,
             )
-            background_tasks.add_task(
-                knowledge_service.ingest_document, doc["id"], current_user.organization_id
-            )
             created.append(doc)
         except PayloadTooLargeError as exc:
-            raise HTTPException(status_code=413, detail=str(exc)) from exc
+            first_error = first_error or (413, str(exc))
+            skipped.append({"filename": filename, "reason": str(exc)})
         except UnsupportedFileError as exc:
-            raise HTTPException(status_code=415, detail=str(exc)) from exc
+            first_error = first_error or (415, str(exc))
+            skipped.append({"filename": filename, "reason": str(exc)})
         except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            first_error = first_error or (404, str(exc))
+            skipped.append({"filename": filename, "reason": str(exc)})
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            first_error = first_error or (400, str(exc))
+            skipped.append({"filename": filename, "reason": str(exc)})
 
-    return {"documents": created, "total": len(created)}
+    if not created and first_error is not None:
+        raise HTTPException(status_code=first_error[0], detail=first_error[1])
+
+    for doc in created:
+        background_tasks.add_task(
+            knowledge_service.ingest_document, doc["id"], current_user.organization_id
+        )
+
+    return {
+        "documents": created,
+        "total": len(created),
+        "skipped": skipped,
+        "skipped_count": len(skipped),
+    }
 
 
 @router.post("/import-zip", status_code=status.HTTP_201_CREATED)
@@ -141,19 +160,25 @@ async def import_zip(
 ):
     raw = await file.read()
     try:
-        result = knowledge_service.import_zip(
+        result = await run_in_threadpool(
+            knowledge_service.import_zip,
             organization_id=current_user.organization_id,
             user_id=current_user.user_id,
             zip_bytes=raw,
         )
         docs = result["documents"]
+        failed = result.get("failed", [])
         skipped = result["skipped"]
         return {
             "documents": docs,
             "total": len(docs),
+            "failed": failed,
+            "failed_count": len(failed),
             "skipped": skipped,
             "skipped_count": len(skipped),
         }
+    except PayloadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid zip archive: {exc}") from exc
 
@@ -170,7 +195,7 @@ def get_document(doc_id: str, current_user: AuthUser = Depends(get_current_user)
 def get_document_content(doc_id: str, current_user: AuthUser = Depends(get_current_user)):
     try:
         return knowledge_service.get_document_content(current_user.organization_id, doc_id)
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -181,7 +206,7 @@ def get_document_chunks(doc_id: str, current_user: AuthUser = Depends(get_curren
     try:
         chunks = knowledge_service.get_document_chunks(current_user.organization_id, doc_id)
         return {"document_id": doc_id, "chunks": chunks, "total": len(chunks)}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -196,7 +221,7 @@ def download_document(doc_id: str, current_user: AuthUser = Depends(get_current_
             media_type=mime,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -206,13 +231,14 @@ def reindex_document(
     background_tasks: BackgroundTasks,
     current_user: AuthUser = Depends(get_current_user),
 ):
-    doc = knowledge_service.get_document(current_user.organization_id, doc_id)
-    if not doc:
-        raise HTTPException(status_code=404, detail="Document not found")
+    try:
+        doc = knowledge_service.mark_for_reindex(current_user.organization_id, doc_id)
+    except (LookupError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     background_tasks.add_task(
         knowledge_service.ingest_document, doc_id, current_user.organization_id
     )
-    return {"status": "reindexing", "document_id": doc_id}
+    return {"status": "reindexing", "document_id": doc_id, "document": doc}
 
 
 @router.patch("/documents/{doc_id}")
@@ -226,7 +252,7 @@ def move_document(
             current_user.organization_id, doc_id, payload.folder_id
         )
         return {"document": doc}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -238,5 +264,5 @@ def delete_document(
     try:
         knowledge_service.delete_document(current_user.organization_id, doc_id)
         return {"status": "deleted"}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

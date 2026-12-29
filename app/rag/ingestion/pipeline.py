@@ -76,6 +76,9 @@ class IngestionPipeline:
                         f"Embedding dimension {len(emb)} does not match service dimension {self._embeddings.dimension}"
                     )
                 chunk.embedding = emb
+                chunk.metadata["embedding_model"] = getattr(
+                    self._embeddings, "model", type(self._embeddings).__name__
+                )
 
             # Store chunks
             if hasattr(self._store, "organization_id"):
@@ -109,9 +112,16 @@ class IngestionPipeline:
         version_id: str = "v1",
     ) -> list[IngestionResult]:
         """Load and ingest all documents from a directory."""
-        docs = DocumentLoader.load_directory(directory_path)
         results = []
-        for doc in docs:
+        for path in DocumentLoader.list_files(directory_path):
+            try:
+                doc = DocumentLoader.load_file(path)
+            except Exception as exc:
+                results.append(IngestionResult(
+                    document_id=str(path), document_version_id=version_id,
+                    chunk_count=0, success=False, errors=[str(exc)],
+                ))
+                continue
             res = await self.ingest_document(doc, version_id=version_id)
             results.append(res)
         return results

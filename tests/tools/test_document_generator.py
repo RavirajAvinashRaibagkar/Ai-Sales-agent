@@ -236,7 +236,12 @@ def test_stored_proposal_adapter():
 def test_fastapi_generate_download_and_tenant_isolation(tmp_path: Path, monkeypatch):
     import fastapi_app
     from app.auth.deps import AuthUser, get_current_user
+    from app.config.settings import get_settings
 
+    db_url = f"sqlite:///{(tmp_path / 'doc_gen.db').as_posix()}"
+    monkeypatch.setenv("API_DATABASE_URL", db_url)
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    get_settings.cache_clear()
     monkeypatch.setattr(fastapi_app, "_proposal_doc_outputs_root", lambda: tmp_path)
 
     org_a_user = AuthUser(
@@ -290,3 +295,4 @@ def test_fastapi_generate_download_and_tenant_isolation(tmp_path: Path, monkeypa
             assert cross_dl.status_code == 404
     finally:
         fastapi_app.app.dependency_overrides.clear()
+        get_settings.cache_clear()

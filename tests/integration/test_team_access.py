@@ -492,7 +492,14 @@ def test_security_access_token_query_rejected_and_production_secret_key_enforced
     get_settings.cache_clear()
 
 
-def test_rag_hybrid_search_concurrent_tenant_isolation():
+def test_rag_hybrid_search_concurrent_tenant_isolation(tmp_path, monkeypatch):
+    from app.config.settings import get_settings
+
+    db_url = f"sqlite:///{(tmp_path / 'rag_isolation.db').as_posix()}"
+    monkeypatch.setenv("API_DATABASE_URL", db_url)
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    get_settings.cache_clear()
+
     store = InMemoryDocumentStore()
     emb = MockEmbeddingService()
     pipeline_a = IngestionPipeline(store=store, embedding_service=emb, organization_id="org_a")
@@ -533,4 +540,7 @@ def test_rag_hybrid_search_concurrent_tenant_isolation():
         assert "BetaSecretToken" in text_b
         assert "AlphaSecretToken" not in text_b
 
-    asyncio.run(_run())
+    try:
+        asyncio.run(_run())
+    finally:
+        get_settings.cache_clear()

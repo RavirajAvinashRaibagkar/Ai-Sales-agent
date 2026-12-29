@@ -212,13 +212,23 @@ export function Documents() {
   const uploadMut = useMutation({
     mutationFn: ({ files, folderId, folderName }) =>
       documentService.uploadDocuments({ files, folderId, folderName }),
+    onMutate: () => setZipSkipped([]),
     onSuccess: async (res) => {
       setUploadNewFolderName("");
       await queryClient.cancelQueries({ queryKey: ["knowledge-tree"] });
       await queryClient.invalidateQueries({ queryKey: ["knowledge-tree"] });
       queryClient.invalidateQueries({ queryKey: ["leads"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
-      addToast(`Uploaded ${res?.total || 1} document(s); indexing started.`);
+      const skipped = res?.skipped || [];
+      setZipSkipped(skipped);
+      if (skipped.length > 0) {
+        addToast(
+          `Uploaded ${res?.total || 0} document(s); skipped ${skipped.length} unsupported or invalid file(s).`,
+          "error",
+        );
+      } else {
+        addToast(`Uploaded ${res?.total || 1} document(s); indexing started.`);
+      }
     },
     onError: (err) => addToast(err.message || "Upload failed", "error"),
   });
@@ -232,10 +242,15 @@ export function Documents() {
       queryClient.invalidateQueries({ queryKey: ["leads"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
       const skipped = res?.skipped || [];
-      setZipSkipped(skipped);
-      if (skipped.length > 0) {
+      const failedItems = (res?.failed || []).map((f) => ({
+        filename: f.filename,
+        reason: f.error || "Document ingestion failed",
+      }));
+      const warnings = [...skipped, ...failedItems];
+      setZipSkipped(warnings);
+      if (warnings.length > 0) {
         addToast(
-          `Imported ${res?.total || 0} document(s) from zip; skipped ${skipped.length} unsupported or invalid file(s).`,
+          `Imported ${res?.total || 0} document(s) from zip; ${warnings.length} skipped or failed.`,
           "error",
         );
       } else {
@@ -334,7 +349,7 @@ export function Documents() {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".md,.txt,.pdf,.docx,.csv,.json"
+            accept=".md,.txt,.pdf,.docx,.csv,.xlsx,.json"
             className="hidden"
             onChange={(e) => {
               handleFilesSelected(e.target.files);
@@ -398,7 +413,7 @@ export function Documents() {
             <span>
               Drag &amp; drop{" "}
               <span className="font-medium">
-                .md, .txt, .pdf, .docx, .csv, .json
+                .md, .txt, .pdf, .docx, .csv, .xlsx, .json
               </span>{" "}
               files here (max 10 MB)
             </span>
@@ -456,7 +471,7 @@ export function Documents() {
       {zipSkipped.length > 0 && (
         <Alert
           variant="warning"
-          title={`Skipped ${zipSkipped.length} file${zipSkipped.length === 1 ? "" : "s"} during ZIP import`}
+          title={`Skipped ${zipSkipped.length} file${zipSkipped.length === 1 ? "" : "s"}`}
           onClose={() => setZipSkipped([])}
         >
           <ul className="mt-1 list-disc pl-5 space-y-1">
@@ -655,8 +670,9 @@ export function Documents() {
                 <option value="md">Markdown</option>
                 <option value="pdf">PDF</option>
                 <option value="docx">DOCX</option>
-                <option value="txt">TXT</option>
                 <option value="csv">CSV</option>
+                <option value="xlsx">XLSX</option>
+                <option value="txt">TXT</option>
                 <option value="json">JSON</option>
               </Select>
               <Select
@@ -788,10 +804,21 @@ export function Documents() {
                             size="xs"
                             variant="ghost"
                             aria-label={`Reindex ${doc.filename}`}
+                            disabled={
+                              reindexMut.isPending &&
+                              reindexMut.variables === doc.id
+                            }
                             onClick={() => reindexMut.mutate(doc.id)}
                             title="Reindex"
                           >
-                            <RefreshCw className="h-3.5 w-3.5" />
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${
+                                reindexMut.isPending &&
+                                reindexMut.variables === doc.id
+                                  ? "animate-spin"
+                                  : ""
+                              }`}
+                            />
                           </Button>
                           {canDelete && (
                             <Button

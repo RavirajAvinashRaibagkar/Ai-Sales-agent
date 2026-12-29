@@ -6,10 +6,10 @@ The RAG repository uses SQLAlchemy 2.x async sessions with Psycopg 3, PostgreSQL
 
 1. Create a PostgreSQL database, for example `createdb sales_ai` (or `CREATE DATABASE sales_ai;`).
 2. Install pgvector on the PostgreSQL server and make it available to that database. The migration runs `CREATE EXTENSION IF NOT EXISTS vector`; the database role needs extension creation permission.
-3. Copy `.env.example` to `.env`, set `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`. An optional `DATABASE_URL` overrides these values. URLs are parsed by SQLAlchemy and are never logged.
+3. Copy `.env.example` to `.env`, set `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` (or set `DATABASE_URL`). URL precedence is `API_DATABASE_URL` (API store only) → `DATABASE_URL` → explicit `POSTGRES_HOST` → `SQLITE_DATABASE_PATH` (resolved against the repository root). If `API_DATABASE_URL` points to a different database than `DATABASE_URL`, startup logs a warning because Alembic migrates only `DATABASE_URL`. In `ENVIRONMENT=production`, SQLite is rejected at startup. Passwords and full URLs are never logged.
 4. Install project dependencies: `python -m pip install -e '.[dev]'`.
 5. Apply migrations: `alembic upgrade head`.
-6. Set `RAG_STORAGE_BACKEND=postgres`; choose `EMBEDDING_DIMENSIONS` to exactly match the embedding model. The default 768 is for Google `text-embedding-004`.
+6. Set `RAG_STORAGE_BACKEND=postgres`; choose `EMBEDDING_DIMENSIONS` to exactly match the embedding model. The default 768 matches `models/gemini-embedding-001`.
 7. Index your own documents (safe to rerun): `python -m scripts.rag_db seed --directory <folder>`.
 8. Verify connection, extension, tables, dimension, and sample hybrid queries: `python -m scripts.rag_db verify`.
 

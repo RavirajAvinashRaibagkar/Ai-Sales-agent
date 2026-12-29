@@ -15,12 +15,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 
 from app.api.routers import agent, dashboard, leads, proposals
 from app.auth.router import router as auth_router
 from app.auth.security import _secret_key
 from app.config.settings import get_settings
-from app.database.api_store import get_session_factory
+from app.database.api_store import _database_url, get_session_factory
 from app.keep_alive import start_keep_alive
 from app.knowledge.router import router as knowledge_router
 from app.observability.logging import get_logger
@@ -48,6 +49,17 @@ async def lifespan(_app: FastAPI):
         "",
     }:
         raise RuntimeError("SECRET_KEY must be set to a strong non-default value in production")
+    active_db = make_url(_database_url())
+    logger.info(
+        "database_configured",
+        dialect=active_db.get_backend_name(),
+        host=active_db.host or "local",
+        database=active_db.database,
+    )
+    if settings.is_production and active_db.get_backend_name() == "sqlite":
+        raise RuntimeError(
+            "SQLite is not supported in production; set DATABASE_URL or POSTGRES_HOST"
+        )
     get_session_factory()
     from app.graph.graph import get_workflow_engine
 
@@ -55,10 +67,18 @@ async def lifespan(_app: FastAPI):
     scheduler = get_reminder_scheduler()
     if settings.reminders.scheduler_enabled:
         scheduler.start()
+    from app.knowledge.service import knowledge_service
+
+    recovery_task = asyncio.create_task(
+        asyncio.to_thread(knowledge_service.recover_stale_documents)
+    )
     keep_alive = start_keep_alive()
     try:
         yield
     finally:
+        recovery_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await recovery_task
         if keep_alive:
             keep_alive.cancel()
             with contextlib.suppress(asyncio.CancelledError):

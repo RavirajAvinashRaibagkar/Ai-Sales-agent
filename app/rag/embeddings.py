@@ -29,9 +29,6 @@ class EmbeddingServiceProtocol(Protocol):
         """Generate embedding vector for a search query."""
         ...
 
-    @retry(
-        stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=8), reraise=True
-    )
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """Generate embedding vectors for a batch of document texts."""
         ...
@@ -53,6 +50,10 @@ class MockEmbeddingService:
 
     def __init__(self, dimension: int = 384) -> None:
         self._dim = dimension
+
+    @property
+    def model(self) -> str:
+        return "mock-hash"
 
     @property
     def dimension(self) -> int:
@@ -116,6 +117,10 @@ class LiteLLMEmbeddingService:
         self._api_key = settings.llm.google_api_key
 
     @property
+    def model(self) -> str:
+        return self._model
+
+    @property
     def dimension(self) -> int:
         return self._dimension
 
@@ -123,17 +128,22 @@ class LiteLLMEmbeddingService:
         results = await self.embed_documents([text])
         return results[0]
 
+    @retry(
+        stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=8), reraise=True
+    )
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         import litellm
 
+        vectors = []
         try:
-            response = await litellm.aembedding(
-                model=self._model,
-                input=texts,
-                dimensions=self._dimension,
-                api_key=self._api_key,
-            )
-            vectors = [list(data["embedding"]) for data in response.data]
+            for start in range(0, len(texts), 100):
+                response = await litellm.aembedding(
+                    model=self._model,
+                    input=texts[start:start + 100],
+                    dimensions=self._dimension,
+                    api_key=self._api_key,
+                )
+                vectors.extend(list(data["embedding"]) for data in response.data)
             for vector in vectors:
                 if len(vector) != self._dimension:
                     raise EmbeddingError(
@@ -157,6 +167,7 @@ def create_embedding_service(use_mock: bool | None = None) -> EmbeddingServicePr
             settings.rag.storage_backend == "memory"
         )
     if use_mock:
+        logger.warning("Using mock embeddings; vectors are unsuitable for production retrieval")
         return MockEmbeddingService(dimension=settings.rag.embedding_dimensions)
     try:
         return LiteLLMEmbeddingService(dimension=settings.rag.embedding_dimensions)

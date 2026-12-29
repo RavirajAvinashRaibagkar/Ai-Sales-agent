@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from datetime import datetime, timezone
@@ -35,21 +36,52 @@ from app.database.models.orm_models import (
 )
 
 
+_stdlib_logger = logging.getLogger("app.database.api_store")
 _engine = None
 _session_factory = None
 _db_url = None
+_warned_mismatch_pair: tuple[str, str] | None = None
+
+
+def _db_identity(url_obj) -> tuple[str, str, int | None, str]:
+    dialect = url_obj.get_backend_name()
+    db_name = url_obj.database or ""
+    if dialect == "sqlite" and db_name and db_name != ":memory:":
+        p = Path(db_name)
+        if not p.is_absolute():
+            p = (Path(__file__).resolve().parents[2] / p).resolve()
+        db_name = p.as_posix()
+    return (dialect, url_obj.host or "local", url_obj.port, db_name)
 
 
 def _database_url() -> str:
-    raw = os.getenv(
-        "API_DATABASE_URL", ""
-    ).strip() or get_settings().database.sqlalchemy_url.render_as_string(hide_password=False)
-    url = make_url(raw)
-    if url.drivername == "sqlite+aiosqlite":
-        url = url.set(drivername="sqlite")
-    if url.drivername in {"postgresql", "postgresql+psycopg2"}:
-        url = url.set(drivername="postgresql+psycopg")
-    return url.render_as_string(hide_password=False)
+    global _warned_mismatch_pair
+    db_settings = get_settings().database
+    resolved = db_settings.resolve_api_database_url()
+    rendered = resolved.render_as_string(hide_password=False)
+
+    api_raw = os.getenv("API_DATABASE_URL", "").strip() or db_settings.api_url.strip()
+    if api_raw:
+        alembic_url = db_settings.sqlalchemy_url
+        api_id = _db_identity(resolved)
+        alembic_id = _db_identity(alembic_url)
+        if api_id != alembic_id:
+            pair = (
+                f"{api_id[0]}:{api_id[1]}:{api_id[3]}",
+                f"{alembic_id[0]}:{alembic_id[1]}:{alembic_id[3]}",
+            )
+            if _warned_mismatch_pair != pair:
+                _warned_mismatch_pair = pair
+                _stdlib_logger.warning(
+                    "API_DATABASE_URL (%s://%s/%s) differs from DATABASE_URL (%s://%s/%s); Alembic migrates only DATABASE_URL.",
+                    api_id[0],
+                    api_id[1],
+                    api_id[3],
+                    alembic_id[0],
+                    alembic_id[1],
+                    alembic_id[3],
+                )
+    return rendered
 
 
 def get_session_factory() -> sessionmaker[Session]:

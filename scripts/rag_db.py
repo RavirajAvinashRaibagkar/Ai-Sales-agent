@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 
-from app.database.models.orm_models import RagDocument, RagDocumentChunk
+from app.database.models.orm_models import Organization, RagDocument, RagDocumentChunk
 from app.database.session import close_engine, get_session_factory, verify_database
 from app.rag.embeddings import create_embedding_service
 from app.rag.ingestion.pipeline import IngestionPipeline
@@ -62,10 +62,16 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("seed", "verify"))
     parser.add_argument("--directory", type=Path, default=None, help="Required for seed")
-    parser.add_argument("--organization-id", default="org_demo")
+    parser.add_argument("--organization-id", required=True)
     args = parser.parse_args()
     try:
         await verify_database()
+        async with get_session_factory()() as session:
+            organization = await session.scalar(
+                select(Organization.id).where(Organization.id == args.organization_id)
+            )
+        if not organization:
+            parser.error("Organization not found")
         if args.command == "seed":
             if args.directory is None:
                 parser.error("seed requires --directory")

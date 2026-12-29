@@ -240,4 +240,29 @@ def test_knowledge_upload_validation_413_and_415(monkeypatch, tmp_path):
         files=[("files", ("big.txt", b"a" * (1024 * 1024 + 10), "text/plain"))],
     )
     assert too_big.status_code == 413
+
+    # Mixed batch: one good + one unsupported -> good one saved & indexed, bad one in skipped
+    mixed = client.post(
+        "/api/v1/knowledge/documents/upload",
+        headers=headers,
+        files=[
+            ("files", ("good_notes.txt", b"Acme enterprise account notes.", "text/plain")),
+            ("files", ("bad_binary.exe", b"MZ...", "application/octet-stream")),
+        ],
+    )
+    assert mixed.status_code == 201, mixed.text
+    mixed_body = mixed.json()
+    assert mixed_body["total"] == 1
+    assert mixed_body["documents"][0]["filename"] == "good_notes.txt"
+    assert len(mixed_body["skipped"]) == 1
+    assert mixed_body["skipped"][0]["filename"] == "bad_binary.exe"
+    assert "Unsupported" in mixed_body["skipped"][0]["reason"]
+
+    good_doc = client.get(
+        f"/api/v1/knowledge/documents/{mixed_body['documents'][0]['id']}",
+        headers=headers,
+    )
+    assert good_doc.status_code == 200
+    assert good_doc.json()["status"] == "indexed"
+    assert good_doc.json()["chunk_count"] >= 1
     get_settings.cache_clear()

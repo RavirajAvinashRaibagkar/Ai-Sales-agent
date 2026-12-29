@@ -14,12 +14,50 @@ ALLOWED_EXTENSIONS: dict[str, str] = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".csv": "text/csv",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".json": "application/json",
 }
 
 
 class UnsupportedFileError(ValueError):
     """Raised when extension or magic bytes do not match an allowed format."""
+
+
+_BINARY_SIGNATURES = (
+    b"PK\x03\x04",
+    b"%PDF-",
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF8",
+    b"MZ",
+    b"\x7fELF",
+)
+
+
+def _looks_binary(content: bytes) -> bool:
+    if not content:
+        return False
+    if content.startswith(_BINARY_SIGNATURES) or b"\x00\x00" in content:
+        return True
+    sample = content[:4096]
+    ctrl_count = sum(1 for b in sample if b < 32 and b not in (9, 10, 13, 0))
+    return ctrl_count > max(2, int(len(sample) * 0.05))
+
+
+def _decode_text_payload(filename: str, content: bytes, ext: str) -> str:
+    if _looks_binary(content):
+        raise UnsupportedFileError(f"Binary content is not allowed for '{filename}'")
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError as utf_exc:
+        if ext in {".csv", ".txt"}:
+            try:
+                return content.decode("cp1252")
+            except UnicodeDecodeError as cp_exc:
+                raise UnsupportedFileError(
+                    f"Text file '{filename}' could not be decoded as UTF-8 or cp1252"
+                ) from cp_exc
+        raise UnsupportedFileError(f"Text file '{filename}' must be UTF-8 encoded") from utf_exc
 
 
 def detect_and_validate_file(filename: str, content: bytes) -> tuple[str, str]:
@@ -33,16 +71,13 @@ def detect_and_validate_file(filename: str, content: bytes) -> tuple[str, str]:
     if ext == ".pdf":
         if not content.startswith(b"%PDF-"):
             raise UnsupportedFileError("File extension is .pdf but magic bytes do not match PDF")
-    elif ext == ".docx":
+    elif ext in {".docx", ".xlsx"}:
         if not content.startswith(b"PK\x03\x04"):
             raise UnsupportedFileError(
-                "File extension is .docx but magic bytes do not match DOCX/ZIP"
+                f"File extension is {ext} but magic bytes do not match Office Open XML/ZIP"
             )
     else:
-        try:
-            text = content.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise UnsupportedFileError(f"Text file '{filename}' must be UTF-8 encoded") from exc
+        text = _decode_text_payload(filename, content, ext)
         if ext == ".json":
             try:
                 json.loads(text)
@@ -54,19 +89,23 @@ def detect_and_validate_file(filename: str, content: bytes) -> tuple[str, str]:
 
 def extract_text_from_bytes(filename: str, content: bytes) -> str:
     """Extract clean text from supported document formats."""
+    return _extract_raw_text_from_bytes(filename, content).replace("\x00", "")
+
+
+def _extract_raw_text_from_bytes(filename: str, content: bytes) -> str:
     ext, _ = detect_and_validate_file(filename, content)
 
     if ext in {".md", ".txt"}:
-        return content.decode("utf-8")
+        return _decode_text_payload(filename, content, ext)
 
     if ext == ".json":
-        data = json.loads(content.decode("utf-8"))
+        data = json.loads(_decode_text_payload(filename, content, ext))
         return json.dumps(data, indent=2, ensure_ascii=False)
 
     if ext == ".csv":
         # One block per row, with column names repeated, so the chunker can split
         # the file and every chunk stays understandable on its own.
-        text = content.decode("utf-8-sig")
+        text = _decode_text_payload(filename, content, ext)
         rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
         if len(rows) < 2:
             return " | ".join(c.strip() for r in rows for c in r)
@@ -101,6 +140,36 @@ def extract_text_from_bytes(filename: str, content: bytes) -> str:
                 if row_text:
                     parts.append(row_text)
         return "\n\n".join(parts)
+
+    if ext == ".xlsx":
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        try:
+            sections: list[str] = []
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                rows = [
+                    ["" if cell is None else str(cell).strip() for cell in row]
+                    for row in ws.iter_rows(values_only=True)
+                ]
+                non_empty_rows = [r for r in rows if any(r)]
+                if not non_empty_rows:
+                    continue
+                if len(non_empty_rows) == 1:
+                    row_line = " | ".join(c for c in non_empty_rows[0] if c)
+                    sections.append(f"## {sheet_name}\n\n{row_line}")
+                    continue
+                header = [h or f"col_{i + 1}" for i, h in enumerate(non_empty_rows[0])]
+                records = [
+                    " | ".join(f"{name} = {cell}" for name, cell in zip(header, row) if cell)
+                    for row in non_empty_rows[1:]
+                ]
+                if records:
+                    sections.append(f"## {sheet_name}\n\n" + "\n\n".join(records))
+            return "\n\n".join(sections)
+        finally:
+            wb.close()
 
     raise UnsupportedFileError(f"Unsupported extension: {ext}")
 
@@ -148,13 +217,15 @@ class DocumentLoader:
         )
 
     @staticmethod
-    def load_directory(dir_path: str | Path) -> list[LoadedDocument]:
+    def list_files(dir_path: str | Path) -> list[Path]:
         path = Path(dir_path)
-        if not path.is_dir():
-            return []
+        files = sorted(
+            f for f in path.rglob("*") if f.is_file() and f.suffix.lower() in ALLOWED_EXTENSIONS
+        ) if path.is_dir() else []
+        if not files:
+            raise ValueError(f"No supported documents found in {path}")
+        return files
 
-        docs = []
-        for ext in ("*.md", "*.txt", "*.pdf", "*.docx", "*.csv", "*.json"):
-            for f in sorted(path.glob(ext)):
-                docs.append(DocumentLoader.load_file(f))
-        return docs
+    @staticmethod
+    def load_directory(dir_path: str | Path) -> list[LoadedDocument]:
+        return [DocumentLoader.load_file(f) for f in DocumentLoader.list_files(dir_path)]
