@@ -76,6 +76,9 @@ class IngestionPipeline:
                         f"Embedding dimension {len(emb)} does not match service dimension {self._embeddings.dimension}"
                     )
                 chunk.embedding = emb
+                chunk.metadata["embedding_model"] = getattr(
+                    self._embeddings, "model", type(self._embeddings).__name__
+                )
 
             # Store chunks
             if hasattr(self._store, "organization_id"):
