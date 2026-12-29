@@ -217,11 +217,15 @@ class DocumentLoader:
         )
 
     @staticmethod
-    def load_directory(dir_path: str | Path) -> list[LoadedDocument]:
+    def list_files(dir_path: str | Path) -> list[Path]:
         path = Path(dir_path)
         files = sorted(
             f for f in path.rglob("*") if f.is_file() and f.suffix.lower() in ALLOWED_EXTENSIONS
         ) if path.is_dir() else []
         if not files:
             raise ValueError(f"No supported documents found in {path}")
-        return [DocumentLoader.load_file(f) for f in files]
+        return files
+
+    @staticmethod
+    def load_directory(dir_path: str | Path) -> list[LoadedDocument]:
+        return [DocumentLoader.load_file(f) for f in DocumentLoader.list_files(dir_path)]
