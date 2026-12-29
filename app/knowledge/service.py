@@ -36,9 +36,7 @@ class PayloadTooLargeError(ValueError):
 
 
 class KnowledgeService:
-    def ensure_general_folder(
-        self, organization_id: str, user_id: str | None = None
-    ) -> None:
+    def ensure_general_folder(self, organization_id: str, user_id: str | None = None) -> None:
         factory = get_session_factory()
         with factory.begin() as session:
             existing_folder = session.scalar(
@@ -639,18 +637,32 @@ class KnowledgeService:
             ):
                 matched_folder_ids.add(fld.id)
 
-        query_tokens = [t for t in re.findall(r"[a-z0-9]{2,}", query_lower)]
-        q_counts = Counter(query_tokens)
+        stopwords = set(
+            "a an and are at be by do does for from how in is it me of on or our "
+            "tell that the their this to us was what when where which who with".split()
+        )
+        query_terms = set(re.findall(r"[a-z0-9]{2,}", query_lower)) - stopwords
+
+        chunk_terms = [
+            Counter(
+                re.findall(
+                    r"[a-z0-9]{2,}",
+                    f"{ch.section or ''} {ch.folder_name} {ch.content}".lower(),
+                )
+            )
+            for ch in chunks
+        ]
+        # Rare words (a company or person name) count for far more than common ones.
+        idf = {
+            t: math.log(1 + len(chunks) / (1 + sum(1 for c in chunk_terms if t in c)))
+            for t in query_terms
+        }
 
         scored: list[tuple[bool, float, KnowledgeChunk]] = []
-        for ch in chunks:
-            text_lower = f"{ch.section or ''} {ch.folder_name} {ch.content}".lower()
-            tokens = re.findall(r"[a-z0-9]{2,}", text_lower)
-            t_counts = Counter(tokens)
-            overlap = sum(min(q_counts[t], t_counts[t]) for t in q_counts)
-            norm = math.sqrt(max(1, len(tokens)))
+        for ch, t_counts in zip(chunks, chunk_terms):
+            overlap = sum(idf[t] for t in query_terms if t in t_counts)
             is_company_match = ch.folder_id in matched_folder_ids
-            score = (overlap / norm) + (2.0 if is_company_match else 0.0)
+            score = overlap + (2.0 if is_company_match else 0.0)
             if overlap > 0 or is_company_match:
                 scored.append((is_company_match, score, ch))
 

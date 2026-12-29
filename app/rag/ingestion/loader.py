@@ -64,10 +64,20 @@ def extract_text_from_bytes(filename: str, content: bytes) -> str:
         return json.dumps(data, indent=2, ensure_ascii=False)
 
     if ext == ".csv":
-        text = content.decode("utf-8")
-        reader = csv.reader(io.StringIO(text))
-        rows = [" | ".join(cell.strip() for cell in row) for row in reader if any(row)]
-        return "\n".join(rows)
+        # One block per row, with column names repeated, so the chunker can split
+        # the file and every chunk stays understandable on its own.
+        text = content.decode("utf-8-sig")
+        rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
+        if len(rows) < 2:
+            return " | ".join(c.strip() for r in rows for c in r)
+        header = [h.strip() for h in rows[0]]
+        records = [
+            " | ".join(
+                f"{name} = {cell.strip()}" for name, cell in zip(header, row) if cell.strip()
+            )
+            for row in rows[1:]
+        ]
+        return "\n\n".join(records)
 
     if ext == ".pdf":
         from pypdf import PdfReader
