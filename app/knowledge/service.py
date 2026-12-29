@@ -26,7 +26,7 @@ from app.rag.ingestion.loader import (
     extract_text_from_bytes,
 )
 from app.schemas import Evidence, RetrievalMethod
-from app.services.storage import BASE_DIR, get_storage_backend, sanitize_filename, slugify_folder
+from app.services.storage import get_storage_backend, sanitize_filename, slugify_folder
 
 logger = get_logger(__name__)
 
@@ -36,9 +36,7 @@ class PayloadTooLargeError(ValueError):
 
 
 class KnowledgeService:
-    def ensure_general_folder_seeded(
-        self, organization_id: str, user_id: str | None = None
-    ) -> None:
+    def ensure_general_folder(self, organization_id: str, user_id: str | None = None) -> None:
         factory = get_session_factory()
         with factory.begin() as session:
             existing_folder = session.scalar(
@@ -57,22 +55,6 @@ class KnowledgeService:
                 created_by=user_id,
             )
             session.add(general)
-            session.flush()
-            general_id = general.id
-
-        # Seed sample_documents into the General folder for this org
-        sample_dir = BASE_DIR / "data" / "sample_documents"
-        if sample_dir.is_dir():
-            for md_file in sorted(sample_dir.glob("*.md")):
-                raw_bytes = md_file.read_bytes()
-                doc = self.save_uploaded_document(
-                    organization_id=organization_id,
-                    user_id=user_id,
-                    filename=md_file.name,
-                    raw_bytes=raw_bytes,
-                    folder_id=general_id,
-                )
-                self.ingest_document(doc["id"], organization_id, sync_lead=False)
 
     def _folder_dict(self, folder: KnowledgeFolder, docs: list[dict[str, Any]]) -> dict[str, Any]:
         return {
@@ -105,7 +87,7 @@ class KnowledgeService:
         }
 
     def get_tree(self, organization_id: str, user_id: str | None = None) -> list[dict[str, Any]]:
-        self.ensure_general_folder_seeded(organization_id, user_id)
+        self.ensure_general_folder(organization_id, user_id)
         factory = get_session_factory()
         with factory() as session:
             folders = session.scalars(
@@ -454,14 +436,20 @@ class KnowledgeService:
         organization_id: str,
         user_id: str | None,
         zip_bytes: bytes,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         imported: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
             for info in zf.infolist():
                 if info.is_dir():
                     continue
                 parts = [p for p in info.filename.replace("\\", "/").split("/") if p and p != "."]
-                if not parts or any(p == ".." for p in parts):
+                if not parts:
+                    continue
+                if any(p == ".." for p in parts):
+                    skipped.append(
+                        {"filename": info.filename, "reason": "Invalid or unsafe archive path"}
+                    )
                     continue
                 if len(parts) >= 2:
                     folder_name = parts[-2]
@@ -483,10 +471,12 @@ class KnowledgeService:
                     if refreshed:
                         imported.append(refreshed)
                 except (UnsupportedFileError, PayloadTooLargeError, ValueError) as exc:
+                    reason = str(exc)
+                    skipped.append({"filename": info.filename, "reason": reason})
                     logger.warning(
-                        "Skipped zip entry during import", entry=info.filename, reason=str(exc)
+                        "Skipped zip entry during import", entry=info.filename, reason=reason
                     )
-        return imported
+        return {"documents": imported, "skipped": skipped}
 
     def get_document(self, organization_id: str, doc_id: str) -> dict[str, Any] | None:
         factory = get_session_factory()
@@ -655,18 +645,32 @@ class KnowledgeService:
             ):
                 matched_folder_ids.add(fld.id)
 
-        query_tokens = [t for t in re.findall(r"[a-z0-9]{2,}", query_lower)]
-        q_counts = Counter(query_tokens)
+        stopwords = set(
+            "a an and are at be by do does for from how in is it me of on or our "
+            "tell that the their this to us was what when where which who with".split()
+        )
+        query_terms = set(re.findall(r"[a-z0-9]{2,}", query_lower)) - stopwords
+
+        chunk_terms = [
+            Counter(
+                re.findall(
+                    r"[a-z0-9]{2,}",
+                    f"{ch.section or ''} {ch.folder_name} {ch.content}".lower(),
+                )
+            )
+            for ch in chunks
+        ]
+        # Rare words (a company or person name) count for far more than common ones.
+        idf = {
+            t: math.log(1 + len(chunks) / (1 + sum(1 for c in chunk_terms if t in c)))
+            for t in query_terms
+        }
 
         scored: list[tuple[bool, float, KnowledgeChunk]] = []
-        for ch in chunks:
-            text_lower = f"{ch.section or ''} {ch.folder_name} {ch.content}".lower()
-            tokens = re.findall(r"[a-z0-9]{2,}", text_lower)
-            t_counts = Counter(tokens)
-            overlap = sum(min(q_counts[t], t_counts[t]) for t in q_counts)
-            norm = math.sqrt(max(1, len(tokens)))
+        for ch, t_counts in zip(chunks, chunk_terms):
+            overlap = sum(idf[t] for t in query_terms if t in t_counts)
             is_company_match = ch.folder_id in matched_folder_ids
-            score = (overlap / norm) + (2.0 if is_company_match else 0.0)
+            score = overlap + (2.0 if is_company_match else 0.0)
             if overlap > 0 or is_company_match:
                 scored.append((is_company_match, score, ch))
 

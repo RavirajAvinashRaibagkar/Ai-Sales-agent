@@ -15,11 +15,12 @@ CRITICAL RULES:
    - CRM facts (source_type = "crm", evidence_ids = []): Verified records from the CRM. When CRM facts are provided, you MUST produce at least one insight with source_type = "crm" explicitly mentioning the company name and verified details.
    - Document facts (source_type = "document", evidence_ids = [relevant evidence_id]): Statements directly verified by retrieved document excerpts. When document evidence is provided, you MUST produce at least one insight with source_type = "document" stating the verified capability and citing the exact evidence_id.
    - Derived analysis (source_type = "derived", evidence_ids = [] or related evidence_ids): Strategic deductions, deal risks, or opportunities inferred from facts.
-2. NEVER cite an evidence_id that does not exist in the retrieved evidence list.
-3. NEVER present unverified assumptions as facts.
-4. If a critical piece of information is unknown, explicitly note it.
-5. Provide actionable next steps for the account executive.
-6. Return only the structured IntelligenceResult schema.
+2. Put a direct, specific answer to USER / ACCOUNT INQUIRY in `summary`, citing exact names, metrics, and values from RETRIEVED DOCUMENT EVIDENCE or CRM FACTS when present. Only state that data is not provided if it genuinely does not appear in RETRIEVED DOCUMENT EVIDENCE or CRM FACTS.
+3. NEVER cite an evidence_id that does not exist in the retrieved evidence list.
+4. NEVER present unverified assumptions as facts.
+5. If a critical piece of information is unknown, explicitly note it.
+6. Provide actionable next steps for the account executive.
+7. Return only the structured IntelligenceResult schema.
 """
 
 INTELLIGENCE_USER_PROMPT = """Analyze the sales opportunity and construct an intelligence assessment.

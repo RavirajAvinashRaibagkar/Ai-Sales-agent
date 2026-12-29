@@ -81,6 +81,7 @@ export function Documents() {
   const [inspectedDoc, setInspectedDoc] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
   const [confirmDeleteTarget, setConfirmDeleteTarget] = useState(null);
+  const [zipSkipped, setZipSkipped] = useState([]);
   const hadProcessingDocsRef = useRef(false);
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -224,14 +225,24 @@ export function Documents() {
 
   const zipMut = useMutation({
     mutationFn: (file) => documentService.importZip(file),
+    onMutate: () => setZipSkipped([]),
     onSuccess: async (res) => {
       await queryClient.cancelQueries({ queryKey: ["knowledge-tree"] });
       await queryClient.invalidateQueries({ queryKey: ["knowledge-tree"] });
       queryClient.invalidateQueries({ queryKey: ["leads"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
-      addToast(
-        `Imported ${res?.total || 0} document(s) from zip and synced Leads.`,
-      );
+      const skipped = res?.skipped || [];
+      setZipSkipped(skipped);
+      if (skipped.length > 0) {
+        addToast(
+          `Imported ${res?.total || 0} document(s) from zip; skipped ${skipped.length} unsupported or invalid file(s).`,
+          "error",
+        );
+      } else {
+        addToast(
+          `Imported ${res?.total || 0} document(s) from zip and synced Leads.`,
+        );
+      }
     },
     onError: (err) => addToast(err.message || "Zip import failed", "error"),
   });
@@ -439,6 +450,23 @@ export function Documents() {
           }
         >
           {error.message}
+        </Alert>
+      )}
+
+      {zipSkipped.length > 0 && (
+        <Alert
+          variant="warning"
+          title={`Skipped ${zipSkipped.length} file${zipSkipped.length === 1 ? "" : "s"} during ZIP import`}
+          onClose={() => setZipSkipped([])}
+        >
+          <ul className="mt-1 list-disc pl-5 space-y-1">
+            {zipSkipped.map((item, idx) => (
+              <li key={`${item.filename}-${idx}`}>
+                <span className="font-mono font-medium">{item.filename}</span>:{" "}
+                {item.reason}
+              </li>
+            ))}
+          </ul>
         </Alert>
       )}
 

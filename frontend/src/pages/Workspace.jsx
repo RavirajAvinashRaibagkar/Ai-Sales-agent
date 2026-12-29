@@ -59,7 +59,7 @@ export function Workspace() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
 
-  const initialPrompt = location.state?.initialPrompt || "Qualify LEAD-001.";
+  const initialPrompt = location.state?.initialPrompt || "";
 
   const { data: healthData, isError: healthError } = useQuery({
     queryKey: ["api-health"],

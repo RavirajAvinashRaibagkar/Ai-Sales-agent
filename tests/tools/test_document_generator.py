@@ -37,9 +37,8 @@ from app.tools.document_generator.sections import build_document_bundle
 
 FIXTURE_PATH = (
     Path(__file__).resolve().parents[2]
-    / "app"
-    / "tools"
-    / "document_generator"
+    / "tests"
+    / "fixtures"
     / "sample_proposal_input.json"
 )
 

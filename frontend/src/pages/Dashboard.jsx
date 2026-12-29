@@ -92,19 +92,13 @@ export function Dashboard() {
       label: "Qualify a lead",
       icon: Target,
       onClick: () =>
-        navigate("/workspace", {
-          state: {
-            initialPrompt: "Qualify LEAD-001 for our enterprise solution",
-          },
-        }),
+        navigate("/leads"),
     },
     {
       label: "Draft a proposal",
       icon: FileSpreadsheet,
       onClick: () =>
-        navigate("/workspace", {
-          state: { initialPrompt: "Prepare a proposal for LEAD-001" },
-        }),
+        navigate("/leads"),
     },
     {
       label: "Upload knowledge",
@@ -438,11 +432,7 @@ export function Dashboard() {
                   variant="outline"
                   className="mt-3"
                   onClick={() =>
-                    navigate("/workspace", {
-                      state: {
-                        initialPrompt: "Prepare a proposal for LEAD-001",
-                      },
-                    })
+                    navigate("/leads")
                   }
                 >
                   Draft Proposal

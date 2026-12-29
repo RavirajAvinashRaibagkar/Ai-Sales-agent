@@ -353,7 +353,7 @@ async def stream_agent_workflow(
 
 @click.command()
 @click.argument(
-    "query", default="Analyze LEAD-001 and prepare a proposal for improving their sales reporting."
+    "query", required=True
 )
 @click.option("--org-id", default="org_demo", help="Organization ID")
 @click.option("--user-id", default="user_demo", help="User ID")

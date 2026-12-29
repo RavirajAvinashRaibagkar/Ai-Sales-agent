@@ -61,12 +61,14 @@ async def verify(organization_id: str) -> None:
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("seed", "verify"))
-    parser.add_argument("--directory", type=Path, default=Path("data/sample_documents"))
+    parser.add_argument("--directory", type=Path, default=None, help="Required for seed")
     parser.add_argument("--organization-id", default="org_demo")
     args = parser.parse_args()
     try:
         await verify_database()
         if args.command == "seed":
+            if args.directory is None:
+                parser.error("seed requires --directory")
             await seed(args.directory, args.organization_id)
         else:
             await verify(args.organization_id)

@@ -15,7 +15,7 @@ from app.observability.logging import get_logger
 logger = get_logger(__name__)
 
 ID_PATTERNS = {
-    "lead": re.compile(r"^LEAD-\d{3,8}$", re.IGNORECASE),
+    "lead": re.compile(r"^LEAD-(?=[A-F0-9]*\d)[A-F0-9]{3,8}$|^LEAD-[A-F]{6}$", re.IGNORECASE),
     "customer": re.compile(r"^(CUST|CUSTOMER)-\d{3,8}$", re.IGNORECASE),
     "deal": re.compile(r"^DEAL-\d{3,8}$", re.IGNORECASE),
     "proposal": re.compile(r"^prop_[a-f0-9]{8,16}$", re.IGNORECASE),

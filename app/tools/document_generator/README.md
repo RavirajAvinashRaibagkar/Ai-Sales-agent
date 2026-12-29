@@ -11,7 +11,7 @@ Generates editable `.docx` (`python-docx`) and print-ready `.pdf` (`LibreOffice 
 
 ## CLI Quickstart (Sample Client)
 
-Run directly against the bundled fixture [`sample_proposal_input.json`](./sample_proposal_input.json) (`Vanguard Logistics Pvt. Ltd.`):
+Run directly against the bundled fixture [`sample_proposal_input.json`](../../../tests/fixtures/sample_proposal_input.json) (`Vanguard Logistics Pvt. Ltd.`):
 
 ```powershell
 python -m app.tools.document_generator.generator

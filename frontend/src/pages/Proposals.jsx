@@ -79,9 +79,7 @@ export function Proposals() {
   }, [proposals, searchTerm, statusTab]);
 
   const handleGenerateProposal = () => {
-    navigate("/workspace", {
-      state: { initialPrompt: "Prepare a proposal for LEAD-001" },
-    });
+    navigate("/leads");
   };
 
   const handleDownloadPPTX = async (proposalId) => {

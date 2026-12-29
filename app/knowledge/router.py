@@ -141,12 +141,19 @@ async def import_zip(
 ):
     raw = await file.read()
     try:
-        docs = knowledge_service.import_zip(
+        result = knowledge_service.import_zip(
             organization_id=current_user.organization_id,
             user_id=current_user.user_id,
             zip_bytes=raw,
         )
-        return {"documents": docs, "total": len(docs)}
+        docs = result["documents"]
+        skipped = result["skipped"]
+        return {
+            "documents": docs,
+            "total": len(docs),
+            "skipped": skipped,
+            "skipped_count": len(skipped),
+        }
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid zip archive: {exc}") from exc
 

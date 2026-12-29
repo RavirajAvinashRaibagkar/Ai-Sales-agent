@@ -57,10 +57,7 @@ class LocalStorageBackend:
     def read_bytes(self, storage_path: str) -> bytes:
         path = Path(storage_path).resolve()
         if self._root not in path.parents and path != self._root:
-            # Also allow reading sample documents if referenced directly
-            sample_root = (BASE_DIR / "data" / "sample_documents").resolve()
-            if sample_root not in path.parents:
-                raise ValueError("Unauthorized storage path")
+            raise ValueError("Unauthorized storage path")
         return path.read_bytes()
 
     def delete(self, storage_path: str) -> None:
