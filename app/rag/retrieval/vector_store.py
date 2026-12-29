@@ -154,9 +154,10 @@ class InMemoryDocumentStore:
 class PostgreSQLDocumentStore:
     """Tenant-scoped SQLAlchemy repository using pgvector and PostgreSQL FTS."""
 
-    def __init__(self, organization_id: str = "org_demo") -> None:
+    def __init__(self, organization_id: str = "org_demo", session_factory=None) -> None:
         self.organization_id = organization_id
         self.dimension = get_settings().rag.embedding_dimensions
+        self._session_factory = session_factory
 
     async def delete_document(self, document_id: str) -> bool:
         """Delete a document scoped to this tenant; its chunks cascade in PostgreSQL."""
@@ -164,7 +165,7 @@ class PostgreSQLDocumentStore:
         from app.database.models.orm_models import RagDocument
         from app.database.session import get_session_factory
 
-        async with get_session_factory()() as session:
+        async with (self._session_factory or get_session_factory())() as session:
             async with session.begin():
                 result = await session.execute(
                     delete(RagDocument).where(
@@ -197,7 +198,7 @@ class PostgreSQLDocumentStore:
             "ragdoc_"
             + hashlib.sha256(f"{self.organization_id}\0{source}".encode()).hexdigest()[:32]
         )
-        factory = get_session_factory()
+        factory = self._session_factory or get_session_factory()
         async with factory() as session:
             async with session.begin():
                 doc_values = dict(

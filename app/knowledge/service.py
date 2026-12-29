@@ -19,6 +19,7 @@ from app.config.settings import get_settings
 from app.database.api_store import get_session_factory
 from app.database.models.orm_models import KnowledgeChunk, KnowledgeDocument, KnowledgeFolder
 from app.knowledge.lead_extractor import sync_lead_from_document
+from app.knowledge.rag_index import update_rag_index
 from app.observability.logging import get_logger
 from app.rag.ingestion.chunker import MarkdownSectionChunker
 from app.rag.ingestion.loader import (
@@ -228,6 +229,9 @@ class KnowledgeService:
                 )
             )
             session.delete(folder)
+        if get_settings().rag.storage_backend == "postgres":
+            for doc in docs:
+                update_rag_index(organization_id, doc.id)
 
     def save_uploaded_document(
         self,
@@ -412,6 +416,23 @@ class KnowledgeService:
                 doc.error = None
                 session.flush()
                 result_doc = self._doc_dict(doc, folder_name)
+
+            if get_settings().rag.storage_backend == "postgres":
+                try:
+                    update_rag_index(organization_id, doc_id, {
+                        "title": Path(filename).stem.replace("_", " ").title(),
+                        "text": text,
+                        "doc_type": doc.doc_type,
+                        "version": version,
+                    })
+                except Exception as exc:
+                    logger.error("RAG indexing failed", doc_id=doc_id, error=str(exc))
+                    with factory.begin() as session:
+                        session.execute(update(KnowledgeDocument).where(
+                            KnowledgeDocument.id == doc_id,
+                            KnowledgeDocument.organization_id == organization_id,
+                        ).values(error=f"RAG indexing failed: {exc}"))
+                    result_doc["error"] = f"RAG indexing failed: {exc}"
 
             if sync_lead:
                 try:
@@ -725,6 +746,8 @@ class KnowledgeService:
                 )
             )
             session.delete(doc)
+        if get_settings().rag.storage_backend == "postgres":
+            update_rag_index(organization_id, doc_id)
 
     def search_org_knowledge(
         self,

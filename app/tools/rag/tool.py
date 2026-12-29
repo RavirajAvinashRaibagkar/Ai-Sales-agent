@@ -10,18 +10,50 @@ No agent accesses raw vector stores or database tables directly.
 
 from __future__ import annotations
 
+import hashlib
 import time
 
 from app.observability.correlation import new_tool_call_id
 from app.observability.logging import get_logger
 from app.observability.metrics import tool_calls_total, tool_latency_seconds
 from app.rag.retrieval.hybrid_search import HybridSearchService
+from app.rag.retrieval.rrf import fuse_results
+from app.rag.schemas import RetrievedChunk
 from app.rag.self_rag.evaluator import SelfRAGEvaluator
 from app.schemas import Evidence, EvidenceAction, EvidenceEvaluation, ToolResult
 
 logger = get_logger(__name__)
 
 TOOL_NAME = "rag_tool"
+
+
+def fuse_knowledge_results(
+    knowledge: list[Evidence], rag: list[RetrievedChunk], limit: int
+) -> list[Evidence]:
+    """Fuse ranked results using document content to identify duplicate chunks."""
+    originals = {}
+
+    def canonical(chunk: RetrievedChunk) -> RetrievedChunk:
+        key = hashlib.sha256(
+            f"{chunk.document_id}\0{' '.join(chunk.content.split())}".encode()
+        ).hexdigest()
+        originals.setdefault(key, chunk)
+        return chunk.model_copy(update={"chunk_id": key})
+
+    knowledge_chunks = [
+        RetrievedChunk(
+            chunk_id=e.chunk_id, document_id=e.document_id, document_version_id="v1",
+            source=e.source, title=e.title, content=e.content, score=e.relevance_score,
+            retrieval_method=e.retrieval_method, metadata=e.metadata,
+        )
+        for e in knowledge
+    ]
+    fused = fuse_results([canonical(c) for c in rag], [canonical(c) for c in knowledge_chunks])
+    maximum = fused[0].score if fused else 1.0
+    return [
+        originals[c.chunk_id].to_evidence(relevance_score=min(1.0, c.score / maximum))
+        for c in fused[:limit]
+    ]
 
 
 class RAGTool:
@@ -78,7 +110,21 @@ class RAGTool:
                     limit=limit,
                 )
 
-            if org_evidence:
+            from app.config.settings import get_settings
+
+            if org_evidence and get_settings().rag.storage_backend == "postgres":
+                chunks = await self._search_service.search(
+                    query=query, limit=limit, organization_id=organization_id
+                )
+                if min_relevance > 0:
+                    chunks = [c for c in chunks if c.score >= min_relevance]
+                evidence_list = fuse_knowledge_results(org_evidence, chunks, limit)
+                evaluation = EvidenceEvaluation(
+                    relevant=True, sufficient=True, recommended_action=EvidenceAction.ACCEPT,
+                    confidence=max(ev.relevance_score for ev in evidence_list),
+                    reasoning="Retrieved fused knowledge and RAG results.",
+                )
+            elif org_evidence:
                 evidence_list = org_evidence
                 evaluation = EvidenceEvaluation(
                     relevant=True,
