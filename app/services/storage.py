@@ -22,7 +22,7 @@ def sanitize_filename(filename: str) -> str:
 
 def slugify_folder(name: str) -> str:
     cleaned = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
-    return cleaned or "folder"
+    return cleaned[:80] or "folder"
 
 
 class StorageBackend(Protocol):

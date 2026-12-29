@@ -116,10 +116,10 @@ class KnowledgeService:
         parent_id: str | None = None,
         user_id: str | None = None,
     ) -> dict[str, Any]:
-        clean_name = name.strip()
+        clean_name = name.strip()[:256]
         if not clean_name:
             raise ValueError("Folder name cannot be empty")
-        slug = slugify_folder(clean_name)
+        slug = slugify_folder(clean_name)[:256]
         factory = get_session_factory()
         with factory.begin() as session:
             existing = session.scalar(
@@ -153,10 +153,10 @@ class KnowledgeService:
             return self._folder_dict(folder, [])
 
     def rename_folder(self, organization_id: str, folder_id: str, new_name: str) -> dict[str, Any]:
-        clean_name = new_name.strip()
+        clean_name = new_name.strip()[:256]
         if not clean_name:
             raise ValueError("Folder name cannot be empty")
-        new_slug = slugify_folder(clean_name)
+        new_slug = slugify_folder(clean_name)[:256]
         factory = get_session_factory()
         with factory.begin() as session:
             folder = session.scalar(
@@ -382,21 +382,23 @@ class KnowledgeService:
                         KnowledgeChunk.organization_id == organization_id,
                     )
                 )
+                safe_folder_name = folder_name[:256]
                 for idx, ch in enumerate(chunks):
+                    safe_section = ch.section[:512] if ch.section else None
                     session.add(
                         KnowledgeChunk(
                             id=f"{doc_id}:c{idx}",
                             document_id=doc_id,
                             organization_id=organization_id,
                             folder_id=doc.folder_id,
-                            folder_name=folder_name,
+                            folder_name=safe_folder_name,
                             chunk_index=idx,
-                            section=ch.section,
+                            section=safe_section,
                             content=ch.content,
                             meta_data={
-                                "source": f"{folder_name}/{filename}",
+                                "source": f"{safe_folder_name}/{filename}",
                                 "title": ch.title,
-                                "folder": folder_name,
+                                "folder": safe_folder_name,
                             },
                         )
                     )
@@ -591,11 +593,12 @@ class KnowledgeService:
                 )
             ).all()
             for ch in chunks:
+                safe_folder = folder.name[:256]
                 ch.folder_id = folder.id
-                ch.folder_name = folder.name
+                ch.folder_name = safe_folder
                 meta = dict(ch.meta_data or {})
-                meta["folder"] = folder.name
-                meta["source"] = f"{folder.name}/{doc.filename}"
+                meta["folder"] = safe_folder
+                meta["source"] = f"{safe_folder}/{doc.filename}"
                 ch.meta_data = meta
             session.flush()
             return self._doc_dict(doc, folder.name)

@@ -54,6 +54,10 @@ def detect_and_validate_file(filename: str, content: bytes) -> tuple[str, str]:
 
 def extract_text_from_bytes(filename: str, content: bytes) -> str:
     """Extract clean text from supported document formats."""
+    return _extract_raw_text_from_bytes(filename, content).replace("\x00", "")
+
+
+def _extract_raw_text_from_bytes(filename: str, content: bytes) -> str:
     ext, _ = detect_and_validate_file(filename, content)
 
     if ext in {".md", ".txt"}:
