@@ -196,3 +196,25 @@ def test_bug7_long_paragraph_splits_on_sentence_word_boundaries_with_overlap() -
     )
     assert len(soup_chunks) >= 4
     assert all(len(ch.content) <= 500 for ch in soup_chunks)
+
+
+def test_bug8_cp1252_csv_and_txt_supported_while_binary_rejected() -> None:
+    import pytest
+    from app.rag.ingestion.loader import UnsupportedFileError, extract_text_from_bytes
+
+    # Excel cp1252 CSV with smart punctuation, Euro sign (0x80), and accented character (0xE9)
+    cp1252_csv = "Company,Contact,Budget\r\nCafé Europa,Renée,€12000\r\n".encode("cp1252")
+    extracted_csv = extract_text_from_bytes("excel_export.csv", cp1252_csv)
+    assert "Company = Café Europa" in extracted_csv
+    assert "Contact = Renée" in extracted_csv
+    assert "Budget = €12000" in extracted_csv
+
+    cp1252_txt = "Enterprise quote — €50,000".encode("cp1252")
+    extracted_txt = extract_text_from_bytes("notes.txt", cp1252_txt)
+    assert "€50,000" in extracted_txt
+
+    # Binary payload disguised as .csv or .txt must be rejected
+    with pytest.raises(UnsupportedFileError):
+        extract_text_from_bytes("fake.csv", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x01\x02\x03\x04")
+    with pytest.raises(UnsupportedFileError):
+        extract_text_from_bytes("fake.txt", bytes(range(1, 32)) * 4)

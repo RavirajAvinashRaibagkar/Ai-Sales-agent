@@ -112,7 +112,7 @@ async def test_500_row_csv_ingestion_retrieval_and_intelligence_prompt(
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("Portfolio/accounts_500.csv", csv_bytes)
         zf.writestr("Portfolio/ignored.xlsx", b"binary-excel")
-        zf.writestr("Portfolio/bad_encoding.csv", b"Company,Note\nCafe,Caf\xe9")
+        zf.writestr("Portfolio/bad_encoding.csv", b"Company,Note\nCafe,\x81\x8d\x8f\x90\x9d")
 
     service = KnowledgeService()
     report = service.import_zip(
@@ -180,4 +180,3 @@ async def test_500_row_csv_ingestion_retrieval_and_intelligence_prompt(
     assert any(ev.retrieval_method == RetrievalMethod.HYBRID for ev in res.evidence)
     assert any("Kestrel Dynamics" in ev.content for ev in res.evidence)
     assert any(ins.source_type == SourceType.DOCUMENT for ins in res.insights)
-

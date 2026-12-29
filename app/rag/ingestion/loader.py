@@ -22,6 +22,43 @@ class UnsupportedFileError(ValueError):
     """Raised when extension or magic bytes do not match an allowed format."""
 
 
+_BINARY_SIGNATURES = (
+    b"PK\x03\x04",
+    b"%PDF-",
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF8",
+    b"MZ",
+    b"\x7fELF",
+)
+
+
+def _looks_binary(content: bytes) -> bool:
+    if not content:
+        return False
+    if content.startswith(_BINARY_SIGNATURES) or b"\x00\x00" in content:
+        return True
+    sample = content[:4096]
+    ctrl_count = sum(1 for b in sample if b < 32 and b not in (9, 10, 13, 0))
+    return ctrl_count > max(2, int(len(sample) * 0.05))
+
+
+def _decode_text_payload(filename: str, content: bytes, ext: str) -> str:
+    if _looks_binary(content):
+        raise UnsupportedFileError(f"Binary content is not allowed for '{filename}'")
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError as utf_exc:
+        if ext in {".csv", ".txt"}:
+            try:
+                return content.decode("cp1252")
+            except UnicodeDecodeError as cp_exc:
+                raise UnsupportedFileError(
+                    f"Text file '{filename}' could not be decoded as UTF-8 or cp1252"
+                ) from cp_exc
+        raise UnsupportedFileError(f"Text file '{filename}' must be UTF-8 encoded") from utf_exc
+
+
 def detect_and_validate_file(filename: str, content: bytes) -> tuple[str, str]:
     """Validate extension and inspect magic bytes/payload. Returns (ext, canonical_mime)."""
     ext = Path(filename).suffix.lower()
@@ -39,10 +76,7 @@ def detect_and_validate_file(filename: str, content: bytes) -> tuple[str, str]:
                 "File extension is .docx but magic bytes do not match DOCX/ZIP"
             )
     else:
-        try:
-            text = content.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise UnsupportedFileError(f"Text file '{filename}' must be UTF-8 encoded") from exc
+        text = _decode_text_payload(filename, content, ext)
         if ext == ".json":
             try:
                 json.loads(text)
@@ -61,16 +95,16 @@ def _extract_raw_text_from_bytes(filename: str, content: bytes) -> str:
     ext, _ = detect_and_validate_file(filename, content)
 
     if ext in {".md", ".txt"}:
-        return content.decode("utf-8")
+        return _decode_text_payload(filename, content, ext)
 
     if ext == ".json":
-        data = json.loads(content.decode("utf-8"))
+        data = json.loads(_decode_text_payload(filename, content, ext))
         return json.dumps(data, indent=2, ensure_ascii=False)
 
     if ext == ".csv":
         # One block per row, with column names repeated, so the chunker can split
         # the file and every chunk stays understandable on its own.
-        text = content.decode("utf-8-sig")
+        text = _decode_text_payload(filename, content, ext)
         rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
         if len(rows) < 2:
             return " | ".join(c.strip() for r in rows for c in r)
