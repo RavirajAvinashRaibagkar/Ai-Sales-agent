@@ -207,21 +207,21 @@ class PostgreSQLDocumentStore:
                     source=source,
                     content_type=str(first.metadata.get("doc_type", "markdown")),
                     content_hash=content_hash,
-                    meta_data={"source_document_id": first.document_id},
+                    metadata={"source_document_id": first.document_id},
                 )
                 stmt = (
-                    insert(RagDocument)
+                    insert(RagDocument.__table__)
                     .values(**doc_values)
                     .on_conflict_do_update(
                         index_elements=["organization_id", "source"],
                         set_={
                             "title": first.title,
                             "content_hash": content_hash,
-                            "meta_data": {"source_document_id": first.document_id},
+                            "metadata": {"source_document_id": first.document_id},
                             "updated_at": func.now(),
                         },
                     )
-                    .returning(RagDocument.id)
+                    .returning(RagDocument.__table__.c.id)
                 )
                 doc_id = await session.scalar(stmt)
                 await session.execute(
