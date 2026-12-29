@@ -242,10 +242,15 @@ export function Documents() {
       queryClient.invalidateQueries({ queryKey: ["leads"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
       const skipped = res?.skipped || [];
-      setZipSkipped(skipped);
-      if (skipped.length > 0) {
+      const failedItems = (res?.failed || []).map((f) => ({
+        filename: f.filename,
+        reason: f.error || "Document ingestion failed",
+      }));
+      const warnings = [...skipped, ...failedItems];
+      setZipSkipped(warnings);
+      if (warnings.length > 0) {
         addToast(
-          `Imported ${res?.total || 0} document(s) from zip; skipped ${skipped.length} unsupported or invalid file(s).`,
+          `Imported ${res?.total || 0} document(s) from zip; ${warnings.length} skipped or failed.`,
           "error",
         );
       } else {

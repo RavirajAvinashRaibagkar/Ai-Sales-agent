@@ -32,6 +32,10 @@ from app.services.storage import get_storage_backend, sanitize_filename, slugify
 logger = get_logger(__name__)
 
 
+MAX_ZIP_ENTRIES = 200
+MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+
+
 class PayloadTooLargeError(ValueError):
     pass
 
@@ -447,13 +451,24 @@ class KnowledgeService:
         organization_id: str,
         user_id: str | None,
         zip_bytes: bytes,
+        max_entries: int = MAX_ZIP_ENTRIES,
+        max_total_bytes: int = MAX_ZIP_UNCOMPRESSED_BYTES,
     ) -> dict[str, Any]:
         imported: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
         skipped: list[dict[str, str]] = []
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
+            file_infos = [info for info in zf.infolist() if not info.is_dir()]
+            if len(file_infos) > max_entries:
+                raise PayloadTooLargeError(
+                    f"ZIP archive contains {len(file_infos)} entries; maximum allowed is {max_entries}"
+                )
+            total_uncompressed = 0
+            for info in file_infos:
+                if info.file_size > max_total_bytes:
+                    raise PayloadTooLargeError(
+                        f"ZIP entry '{info.filename}' exceeds max uncompressed size ({max_total_bytes} bytes)"
+                    )
                 parts = [p for p in info.filename.replace("\\", "/").split("/") if p and p != "."]
                 if not parts:
                     continue
@@ -470,6 +485,11 @@ class KnowledgeService:
                     filename = parts[0]
                 try:
                     raw = zf.read(info)
+                    total_uncompressed += len(raw)
+                    if total_uncompressed > max_total_bytes:
+                        raise PayloadTooLargeError(
+                            f"ZIP total uncompressed size exceeds maximum ({max_total_bytes} bytes)"
+                        )
                     doc = self.save_uploaded_document(
                         organization_id=organization_id,
                         user_id=user_id,
@@ -480,14 +500,27 @@ class KnowledgeService:
                     self.ingest_document(doc["id"], organization_id, sync_lead=True)
                     refreshed = self.get_document(organization_id, doc["id"])
                     if refreshed:
-                        imported.append(refreshed)
+                        if refreshed.get("status") == "failed":
+                            failed.append(refreshed)
+                        else:
+                            imported.append(refreshed)
                 except (UnsupportedFileError, PayloadTooLargeError, ValueError) as exc:
+                    if (
+                        isinstance(exc, PayloadTooLargeError)
+                        and total_uncompressed > max_total_bytes
+                    ):
+                        raise
                     reason = str(exc)
                     skipped.append({"filename": info.filename, "reason": reason})
                     logger.warning(
                         "Skipped zip entry during import", entry=info.filename, reason=reason
                     )
-        return {"documents": imported, "skipped": skipped}
+        return {
+            "documents": imported,
+            "failed": failed,
+            "failed_count": len(failed),
+            "skipped": skipped,
+        }
 
     def mark_for_reindex(self, organization_id: str, doc_id: str) -> dict[str, Any]:
         """Reset document status to processing before scheduling background re-ingestion."""

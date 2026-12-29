@@ -15,6 +15,7 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.deps import AuthUser, get_current_user, require_role
 from app.knowledge.service import PayloadTooLargeError, knowledge_service
@@ -159,19 +160,25 @@ async def import_zip(
 ):
     raw = await file.read()
     try:
-        result = knowledge_service.import_zip(
+        result = await run_in_threadpool(
+            knowledge_service.import_zip,
             organization_id=current_user.organization_id,
             user_id=current_user.user_id,
             zip_bytes=raw,
         )
         docs = result["documents"]
+        failed = result.get("failed", [])
         skipped = result["skipped"]
         return {
             "documents": docs,
             "total": len(docs),
+            "failed": failed,
+            "failed_count": len(failed),
             "skipped": skipped,
             "skipped_count": len(skipped),
         }
+    except PayloadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid zip archive: {exc}") from exc
 

@@ -263,3 +263,59 @@ def test_bug9_xlsx_multisheet_extraction_and_zip_import(tmp_path, monkeypatch) -
         assert res["documents"][0]["chunk_count"] >= 2
     finally:
         get_settings.cache_clear()
+
+
+def test_bug10_import_zip_separates_failed_docs_and_enforces_caps(tmp_path, monkeypatch) -> None:
+    import zipfile
+    import pytest
+    from app.config.settings import get_settings
+    from app.knowledge.service import PayloadTooLargeError
+
+    db_path = (tmp_path / "bug10.db").as_posix()
+    monkeypatch.setenv("API_DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    get_settings.cache_clear()
+    try:
+        service = KnowledgeService()
+
+        # 1. ZIP with one valid doc and one empty/failed doc counts them separately
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            zf.writestr("FolderA/valid.txt", b"Enterprise renewal schedule for FolderA.")
+            zf.writestr("FolderA/empty.txt", b"   \n  ")
+        report = service.import_zip(
+            organization_id="org_b10", user_id="u1", zip_bytes=zbuf.getvalue()
+        )
+        assert len(report["documents"]) == 1
+        assert report["documents"][0]["filename"] == "valid.txt"
+        assert report["failed_count"] == 1
+        assert report["failed"][0]["filename"] == "empty.txt"
+        assert report["failed"][0]["status"] == "failed"
+
+        # 2. Entry count cap
+        zmany = io.BytesIO()
+        with zipfile.ZipFile(zmany, "w") as zf:
+            for idx in range(5):
+                zf.writestr(f"Bulk/f{idx}.txt", b"ok")
+        with pytest.raises(PayloadTooLargeError, match="entries"):
+            service.import_zip(
+                organization_id="org_b10",
+                user_id="u1",
+                zip_bytes=zmany.getvalue(),
+                max_entries=3,
+            )
+
+        # 3. Total uncompressed size cap
+        zbig = io.BytesIO()
+        with zipfile.ZipFile(zbig, "w") as zf:
+            zf.writestr("Bulk/a.txt", b"a" * 600)
+            zf.writestr("Bulk/b.txt", b"b" * 600)
+        with pytest.raises(PayloadTooLargeError, match="size"):
+            service.import_zip(
+                organization_id="org_b10",
+                user_id="u1",
+                zip_bytes=zbig.getvalue(),
+                max_total_bytes=1000,
+            )
+    finally:
+        get_settings.cache_clear()
