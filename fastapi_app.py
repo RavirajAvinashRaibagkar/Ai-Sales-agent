@@ -67,10 +67,18 @@ async def lifespan(_app: FastAPI):
     scheduler = get_reminder_scheduler()
     if settings.reminders.scheduler_enabled:
         scheduler.start()
+    from app.knowledge.service import knowledge_service
+
+    recovery_task = asyncio.create_task(
+        asyncio.to_thread(knowledge_service.recover_stale_documents)
+    )
     keep_alive = start_keep_alive()
     try:
         yield
     finally:
+        recovery_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await recovery_task
         if keep_alive:
             keep_alive.cancel()
             with contextlib.suppress(asyncio.CancelledError):

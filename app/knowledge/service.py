@@ -9,10 +9,11 @@ import re
 import uuid
 import zipfile
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from app.config.settings import get_settings
 from app.database.api_store import get_session_factory
@@ -487,6 +488,75 @@ class KnowledgeService:
                         "Skipped zip entry during import", entry=info.filename, reason=reason
                     )
         return {"documents": imported, "skipped": skipped}
+
+    def mark_for_reindex(self, organization_id: str, doc_id: str) -> dict[str, Any]:
+        """Reset document status to processing before scheduling background re-ingestion."""
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        factory = get_session_factory()
+        with factory.begin() as session:
+            doc = session.scalar(
+                select(KnowledgeDocument).where(
+                    KnowledgeDocument.id == doc_id,
+                    KnowledgeDocument.organization_id == organization_id,
+                )
+            )
+            if not doc:
+                raise LookupError("Document not found")
+            folder = session.scalar(
+                select(KnowledgeFolder).where(KnowledgeFolder.id == doc.folder_id)
+            )
+            doc.status = "processing"
+            doc.error = None
+            doc.updated_at = now
+            session.flush()
+            return self._doc_dict(doc, folder.name if folder else "General")
+
+    def recover_stale_documents(self, max_age_seconds: int = 180) -> list[str]:
+        """Atomically claim and re-ingest documents stuck in uploaded/processing across workers."""
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        cutoff = now - timedelta(seconds=max_age_seconds)
+        factory = get_session_factory()
+        with factory() as session:
+            candidates = session.scalars(
+                select(KnowledgeDocument).where(
+                    KnowledgeDocument.status.in_(("uploaded", "processing")),
+                    (KnowledgeDocument.updated_at <= cutoff)
+                    | (KnowledgeDocument.updated_at.is_(None)),
+                )
+            ).all()
+            candidate_specs = [
+                (d.id, d.organization_id, d.status, d.updated_at) for d in candidates
+            ]
+
+        claimed: list[tuple[str, str]] = []
+        for doc_id, org_id, prev_status, prev_updated_at in candidate_specs:
+            with factory.begin() as session:
+                ts_filter = (
+                    KnowledgeDocument.updated_at == prev_updated_at
+                    if prev_updated_at is not None
+                    else KnowledgeDocument.updated_at.is_(None)
+                )
+                res = session.execute(
+                    update(KnowledgeDocument)
+                    .where(
+                        KnowledgeDocument.id == doc_id,
+                        KnowledgeDocument.organization_id == org_id,
+                        KnowledgeDocument.status == prev_status,
+                        ts_filter,
+                    )
+                    .values(status="processing", updated_at=now)
+                )
+                if res.rowcount == 1:
+                    claimed.append((doc_id, org_id))
+
+        recovered_ids: list[str] = []
+        for doc_id, org_id in claimed:
+            logger.info(
+                "Recovering stale knowledge document", doc_id=doc_id, organization_id=org_id
+            )
+            self.ingest_document(doc_id, org_id)
+            recovered_ids.append(doc_id)
+        return recovered_ids
 
     def get_document(self, organization_id: str, doc_id: str) -> dict[str, Any] | None:
         factory = get_session_factory()

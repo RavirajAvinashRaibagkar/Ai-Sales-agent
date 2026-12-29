@@ -110,3 +110,51 @@ def test_bug5_strips_nul_bytes_and_truncates_section_and_folder_name(tmp_path, m
         assert len(chunks[0]["folder_name"]) <= 256
     finally:
         get_settings.cache_clear()
+
+
+def test_bug6_recover_stale_documents_atomically_reingests_old_uploaded_and_processing(
+    tmp_path, monkeypatch
+) -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.config.settings import get_settings
+    from app.database.api_store import get_session_factory
+    from app.database.models.orm_models import KnowledgeDocument
+
+    db_path = (tmp_path / "bug6.db").as_posix()
+    monkeypatch.setenv("API_DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    get_settings.cache_clear()
+    try:
+        service = KnowledgeService()
+        stale_doc = service.save_uploaded_document(
+            organization_id="org_b6",
+            user_id="u1",
+            filename="stale.txt",
+            raw_bytes=b"Recovered enterprise sales playbook content.",
+        )
+        fresh_doc = service.save_uploaded_document(
+            organization_id="org_b6",
+            user_id="u1",
+            filename="fresh.txt",
+            raw_bytes=b"Just uploaded content still in flight.",
+        )
+        # Age only stale_doc back by 10 minutes
+        old_ts = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=10)
+        with get_session_factory().begin() as session:
+            row = session.get(KnowledgeDocument, stale_doc["id"])
+            row.status = "processing"
+            row.updated_at = old_ts
+
+        recovered = service.recover_stale_documents(max_age_seconds=180)
+        assert stale_doc["id"] in recovered
+        assert fresh_doc["id"] not in recovered
+
+        # Running a second worker pass finds nothing left to claim
+        recovered_second = service.recover_stale_documents(max_age_seconds=180)
+        assert recovered_second == []
+
+        refreshed_stale = service.get_document("org_b6", stale_doc["id"])
+        assert refreshed_stale["status"] == "indexed"
+        assert refreshed_stale["chunk_count"] >= 1
+    finally:
+        get_settings.cache_clear()

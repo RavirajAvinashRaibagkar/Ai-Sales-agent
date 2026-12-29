@@ -798,10 +798,21 @@ export function Documents() {
                             size="xs"
                             variant="ghost"
                             aria-label={`Reindex ${doc.filename}`}
+                            disabled={
+                              reindexMut.isPending &&
+                              reindexMut.variables === doc.id
+                            }
                             onClick={() => reindexMut.mutate(doc.id)}
                             title="Reindex"
                           >
-                            <RefreshCw className="h-3.5 w-3.5" />
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${
+                                reindexMut.isPending &&
+                                reindexMut.variables === doc.id
+                                  ? "animate-spin"
+                                  : ""
+                              }`}
+                            />
                           </Button>
                           {canDelete && (
                             <Button

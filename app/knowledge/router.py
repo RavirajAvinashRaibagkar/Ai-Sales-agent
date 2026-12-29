@@ -224,13 +224,14 @@ def reindex_document(
     background_tasks: BackgroundTasks,
     current_user: AuthUser = Depends(get_current_user),
 ):
-    doc = knowledge_service.get_document(current_user.organization_id, doc_id)
-    if not doc:
-        raise HTTPException(status_code=404, detail="Document not found")
+    try:
+        doc = knowledge_service.mark_for_reindex(current_user.organization_id, doc_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     background_tasks.add_task(
         knowledge_service.ingest_document, doc_id, current_user.organization_id
     )
-    return {"status": "reindexing", "document_id": doc_id}
+    return {"status": "reindexing", "document_id": doc_id, "document": doc}
 
 
 @router.patch("/documents/{doc_id}")
