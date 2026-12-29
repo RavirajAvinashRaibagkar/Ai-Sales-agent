@@ -7,11 +7,29 @@ No secrets are hard-coded.
 from __future__ import annotations
 
 from functools import lru_cache
+import os
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
 from sqlalchemy.engine import URL, make_url
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _normalize_url(raw: str, *, sync_driver: bool = False) -> URL:
+    parsed = make_url(raw.strip())
+    if sync_driver and parsed.drivername == "sqlite+aiosqlite":
+        parsed = parsed.set(drivername="sqlite")
+    if parsed.drivername in {
+        "postgres",
+        "postgresql",
+        "postgresql+asyncpg",
+        "postgresql+psycopg2",
+    }:
+        parsed = parsed.set(drivername="postgresql+psycopg")
+    return parsed
 
 
 class LLMSettings(BaseSettings):
@@ -45,12 +63,13 @@ class LLMSettings(BaseSettings):
 class DatabaseSettings(BaseSettings):
     """PostgreSQL / SQLAlchemy configuration."""
 
-    host: str = Field(default="localhost", alias="POSTGRES_HOST")
+    host: str = Field(default="", alias="POSTGRES_HOST")
     port: int = Field(default=5432, alias="POSTGRES_PORT")
     name: str = Field(default="sales_ai", alias="POSTGRES_DB")
     user: str = Field(default="postgres", alias="POSTGRES_USER")
     password: str = Field(default="replace_me", alias="POSTGRES_PASSWORD", repr=False)
     url: str = Field(default="", alias="DATABASE_URL")
+    api_url: str = Field(default="", alias="API_DATABASE_URL")
     sqlite_path: str = Field(default="data/sales_ai.db", alias="SQLITE_DATABASE_PATH")
     pool_size: int = Field(default=10, alias="DATABASE_POOL_SIZE")
     max_overflow: int = Field(default=20, alias="DATABASE_MAX_OVERFLOW")
@@ -60,19 +79,35 @@ class DatabaseSettings(BaseSettings):
 
     @property
     def sqlalchemy_url(self) -> URL:
-        """Build a safely escaped psycopg 3 async URL, unless DATABASE_URL overrides it."""
+        """Resolve DB URL: DATABASE_URL -> explicit POSTGRES_HOST -> repo-root SQLite."""
         raw = self.url.strip()
         if raw:
-            parsed = make_url(raw)
-            if parsed.drivername in {
-                "postgres",
-                "postgresql",
-                "postgresql+asyncpg",
-                "postgresql+psycopg2",
-            }:
-                parsed = parsed.set(drivername="postgresql+psycopg")
-            return parsed
-        return URL.create("sqlite", database=self.sqlite_path)
+            return _normalize_url(raw)
+        if self.host.strip():
+            return URL.create(
+                "postgresql+psycopg",
+                username=self.user or "postgres",
+                password=self.password or None,
+                host=self.host.strip(),
+                port=self.port or 5432,
+                database=self.name or "sales_ai",
+            )
+        if self.sqlite_path.strip() == ":memory:":
+            return URL.create("sqlite", database=":memory:")
+        sqlite_target = Path(self.sqlite_path.strip() or "data/sales_ai.db")
+        if not sqlite_target.is_absolute():
+            sqlite_target = (REPO_ROOT / sqlite_target).resolve()
+        return URL.create("sqlite", database=sqlite_target.as_posix())
+
+    def resolve_api_database_url(self) -> URL:
+        """Resolve API store URL: API_DATABASE_URL -> DATABASE_URL -> POSTGRES_HOST -> SQLite."""
+        api_raw = os.getenv("API_DATABASE_URL", "").strip() or self.api_url.strip()
+        if api_raw:
+            return _normalize_url(api_raw, sync_driver=True)
+        return _normalize_url(
+            self.sqlalchemy_url.render_as_string(hide_password=False),
+            sync_driver=True,
+        )
 
 
 class RAGSettings(BaseSettings):
