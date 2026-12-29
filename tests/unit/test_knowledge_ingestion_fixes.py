@@ -319,3 +319,63 @@ def test_bug10_import_zip_separates_failed_docs_and_enforces_caps(tmp_path, monk
             )
     finally:
         get_settings.cache_clear()
+
+
+def test_bug11_missing_local_file_returns_clear_upload_again_error(tmp_path, monkeypatch):
+    """Bug 11: missing local disk file gives a clear 'file missing, upload again' error and boto3 is listed."""
+    from pathlib import Path
+    from app.config.settings import get_settings
+
+    db_path = (tmp_path / "bug11.db").as_posix()
+    monkeypatch.setenv("API_DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    get_settings.cache_clear()
+    try:
+        from fastapi.testclient import TestClient
+        from fastapi_app import app
+        from app.auth.deps import AuthUser, get_current_user
+
+        service = KnowledgeService()
+        doc = service.save_uploaded_document(
+            organization_id="org_b11",
+            user_id="u1",
+            filename="ephemeral.txt",
+            raw_bytes=b"Temporary disk document content.",
+            folder_name="EphemeralCo",
+        )
+        for p in (tmp_path / "uploads").rglob("*"):
+            if p.is_file():
+                p.unlink()
+
+        res = service.ingest_document(doc["id"], "org_b11", sync_lead=False)
+        assert res["status"] == "failed"
+        assert "file missing, upload again" in res["error"].lower()
+
+        app.dependency_overrides[get_current_user] = lambda: AuthUser(
+            user_id="u1",
+            organization_id="org_b11",
+            organization_name="Org B11",
+            email="u1@b11.test",
+            full_name="B11 User",
+            role="admin",
+        )
+        try:
+            with TestClient(app) as client:
+                dl = client.get(f"/api/v1/knowledge/documents/{doc['id']}/download")
+                assert dl.status_code == 404
+                assert "file missing, upload again" in dl.json()["detail"].lower()
+
+                ct = client.get(f"/api/v1/knowledge/documents/{doc['id']}/content")
+                assert ct.status_code == 404
+                assert "file missing, upload again" in ct.json()["detail"].lower()
+        finally:
+            app.dependency_overrides.clear()
+
+        repo_root = Path(__file__).resolve().parents[2]
+        reqs = (repo_root / "requirements.txt").read_text(encoding="utf-8")
+        assert "boto3" in reqs
+    finally:
+        get_settings.cache_clear()
+

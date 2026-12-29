@@ -58,6 +58,11 @@ class LocalStorageBackend:
         path = Path(storage_path).resolve()
         if self._root not in path.parents and path != self._root:
             raise ValueError("Unauthorized storage path")
+        if not path.is_file():
+            raise FileNotFoundError(
+                "File missing, upload again. Local storage requires a persistent disk "
+                "or STORAGE_BACKEND=s3 so files survive restarts."
+            )
         return path.read_bytes()
 
     def delete(self, storage_path: str) -> None:

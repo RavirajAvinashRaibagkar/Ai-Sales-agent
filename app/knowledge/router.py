@@ -56,7 +56,7 @@ def create_folder(
             user_id=current_user.user_id,
         )
         return {"folder": folder}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -73,7 +73,7 @@ def rename_folder(
             current_user.organization_id, folder_id, payload.name
         )
         return {"folder": folder}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -92,7 +92,7 @@ def delete_folder(
     try:
         knowledge_service.delete_folder(current_user.organization_id, folder_id)
         return {"status": "deleted"}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -195,7 +195,7 @@ def get_document(doc_id: str, current_user: AuthUser = Depends(get_current_user)
 def get_document_content(doc_id: str, current_user: AuthUser = Depends(get_current_user)):
     try:
         return knowledge_service.get_document_content(current_user.organization_id, doc_id)
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -206,7 +206,7 @@ def get_document_chunks(doc_id: str, current_user: AuthUser = Depends(get_curren
     try:
         chunks = knowledge_service.get_document_chunks(current_user.organization_id, doc_id)
         return {"document_id": doc_id, "chunks": chunks, "total": len(chunks)}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -221,7 +221,7 @@ def download_document(doc_id: str, current_user: AuthUser = Depends(get_current_
             media_type=mime,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -233,7 +233,7 @@ def reindex_document(
 ):
     try:
         doc = knowledge_service.mark_for_reindex(current_user.organization_id, doc_id)
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     background_tasks.add_task(
         knowledge_service.ingest_document, doc_id, current_user.organization_id
@@ -252,7 +252,7 @@ def move_document(
             current_user.organization_id, doc_id, payload.folder_id
         )
         return {"document": doc}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -264,5 +264,5 @@ def delete_document(
     try:
         knowledge_service.delete_document(current_user.organization_id, doc_id)
         return {"status": "deleted"}
-    except LookupError as exc:
+    except (LookupError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
