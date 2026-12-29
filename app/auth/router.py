@@ -45,7 +45,6 @@ from app.auth.security import (
 from app.config.settings import get_settings
 from app.database.api_store import get_session_factory
 from app.database.models.orm_models import AuditLog, Organization, RefreshToken, User
-from app.database.repositories.sql_crm_repository import seed_demo_crm_for_org
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
@@ -229,7 +228,6 @@ def register(payload: RegisterRequest, response: Response):
         token_resp = _issue_session_tokens(
             session=session, response=response, user=user, org_name=org.name
         )
-    seed_demo_crm_for_org(org.id)
     return token_resp
 
 

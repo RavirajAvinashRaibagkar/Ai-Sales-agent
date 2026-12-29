@@ -16,7 +16,6 @@ from sqlalchemy import func, select
 from app.auth.security import hash_password
 from app.database.api_store import get_session_factory
 from app.database.models.orm_models import Organization, User
-from app.database.repositories.sql_crm_repository import seed_demo_crm_for_org
 
 
 def main() -> int:
@@ -61,7 +60,6 @@ def main() -> int:
         )
         session.add(user)
         print(f"Seeded admin user {email} in organization '{org.name}' ({org.id}).")
-    seed_demo_crm_for_org(org.id)
     return 0
 
 

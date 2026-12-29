@@ -195,7 +195,7 @@ def _cli() -> None:
     parser.add_argument(
         "--input",
         type=Path,
-        default=Path(__file__).with_name("sample_proposal_input.json"),
+        required=True,
         help="Path to ProposalInput JSON payload",
     )
     parser.add_argument(

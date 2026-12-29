@@ -10,12 +10,6 @@ from sqlalchemy import delete, inspect, select, update
 
 from app.database.api_store import get_session_factory
 from app.database.models.orm_models import Contact, Customer, Deal, Interaction, Lead
-from app.database.repositories.mock_crm_adapter import (
-    _SEED_CUSTOMERS,
-    _SEED_DEALS,
-    _SEED_INTERACTIONS,
-    _SEED_LEADS,
-)
 from app.schemas import CustomerData, DealData, InteractionData, LeadData
 
 
@@ -80,91 +74,10 @@ def _to_interaction_data(row: Interaction) -> InteractionData:
     )
 
 
-def seed_demo_crm_for_org(organization_id: str) -> None:
-    """Seed initial CRM leads/customers/deals/interactions for an organization if none exist."""
-    factory = get_session_factory()
-    with factory.begin() as session:
-        existing = session.scalar(select(Lead.id).limit(1))
-        if existing is not None:
-            return
-        for lead_id, data in _SEED_LEADS.items():
-            session.add(
-                Lead(
-                    id=lead_id,
-                    organization_id=organization_id,
-                    company_name=data["company_name"],
-                    industry=data.get("industry"),
-                    company_size=data.get("company_size"),
-                    annual_revenue=data.get("annual_revenue"),
-                    contact_name=data.get("contact_name"),
-                    contact_email=data.get("contact_email"),
-                    contact_title=data.get("contact_title"),
-                    pain_points=data.get("pain_points", []),
-                    budget_range=data.get("budget_range"),
-                    timeline=data.get("timeline"),
-                    current_solution=data.get("current_solution"),
-                    status=data.get("status", "new"),
-                    score=data.get("score"),
-                    meta_data=data.get("metadata", {}),
-                )
-            )
-        for cust_id, data in _SEED_CUSTOMERS.items():
-            session.add(
-                Customer(
-                    id=cust_id,
-                    organization_id=organization_id,
-                    company_name=data["company_name"],
-                    industry=data.get("industry"),
-                    contract_value=data.get("contract_value"),
-                    contact_name=data.get("contact_name"),
-                    contact_email=data.get("contact_email"),
-                    account_manager=data.get("account_manager"),
-                    products=data.get("products", []),
-                    meta_data=data.get("metadata", {}),
-                )
-            )
-        # PostgreSQL enforces foreign keys: leads and customers must exist before deals.
-        session.flush()
-        for deal_id, data in _SEED_DEALS.items():
-            session.add(
-                Deal(
-                    id=deal_id,
-                    organization_id=organization_id,
-                    name=data["name"],
-                    stage=data.get("stage", "prospecting"),
-                    value=data.get("value"),
-                    currency=data.get("currency", "USD"),
-                    lead_id=data.get("lead_id"),
-                    customer_id=data.get("customer_id"),
-                    probability=data.get("probability"),
-                    close_date=data.get("close_date"),
-                    meta_data=data.get("metadata", {}),
-                )
-            )
-        for item in _SEED_INTERACTIONS:
-            session.add(
-                Interaction(
-                    id=item["interaction_id"],
-                    organization_id=organization_id,
-                    type=item["type"],
-                    subject=item.get("subject"),
-                    notes=item.get("notes"),
-                    occurred_at=item.get("occurred_at"),
-                    lead_id=item.get("lead_id"),
-                    customer_id=item.get("customer_id"),
-                )
-            )
-
-
 class SQLCRMRepository:
     """Tenant-scoped SQLAlchemy CRM repository."""
 
-    def _maybe_seed_default_org(self, organization_id: str) -> None:
-        if organization_id in {"org_demo", "org-default"}:
-            seed_demo_crm_for_org(organization_id)
-
     async def list_leads(self, organization_id: str) -> list[LeadData]:
-        self._maybe_seed_default_org(organization_id)
         factory = get_session_factory()
         with factory() as session:
             rows = session.scalars(
@@ -173,7 +86,6 @@ class SQLCRMRepository:
             return [_to_lead_data(r) for r in rows]
 
     async def list_customers(self, organization_id: str) -> list[CustomerData]:
-        self._maybe_seed_default_org(organization_id)
         factory = get_session_factory()
         with factory() as session:
             rows = session.scalars(
@@ -184,7 +96,6 @@ class SQLCRMRepository:
             return [_to_customer_data(r) for r in rows]
 
     async def get_lead(self, lead_id: str, organization_id: str) -> LeadData | None:
-        self._maybe_seed_default_org(organization_id)
         factory = get_session_factory()
         with factory() as session:
             row = session.scalar(
@@ -232,7 +143,7 @@ class SQLCRMRepository:
                 stmt = stmt.where(Interaction.lead_id == lead_id)
             if customer_id:
                 stmt = stmt.where(Interaction.customer_id == customer_id)
-            rows = session.scalars(stmt.limit(limit)).all()
+            rows = session.scalars(stmt.order_by(Interaction.occurred_at.desc()).limit(limit)).all()
             return [_to_interaction_data(r) for r in rows]
 
     async def create_lead(self, organization_id: str, payload: dict[str, Any]) -> LeadData:

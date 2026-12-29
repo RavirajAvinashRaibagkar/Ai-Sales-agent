@@ -41,7 +41,7 @@ _RELATIVE_TIME_RE = re.compile(
     re.IGNORECASE,
 )
 
-_LEAD_ID_RE = re.compile(r"\b(LEAD-\d{3,8})\b", re.IGNORECASE)
+_LEAD_ID_RE = re.compile(r"\b(LEAD-(?:[A-F0-9]{6}|\d{3,8}))\b", re.IGNORECASE)
 _CUST_ID_RE = re.compile(r"\b(CUSTOMER-\d{3,8})\b", re.IGNORECASE)
 _PROP_ID_RE = re.compile(r"\b(prop_[a-zA-Z0-9_-]{4,})\b", re.IGNORECASE)
 

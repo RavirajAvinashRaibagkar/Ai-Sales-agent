@@ -75,7 +75,7 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-Open `http://127.0.0.1:5173`, register a new workspace account at `/register` (auto-seeds CRM demo leads & `General/` knowledge docs for your organization) or log in with the seeded admin credentials from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`.
+Open `http://127.0.0.1:5173`, register a new workspace account at `/register` (starts empty: add your own leads and documents) or log in with the seeded admin credentials from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`.
 
 ---
 

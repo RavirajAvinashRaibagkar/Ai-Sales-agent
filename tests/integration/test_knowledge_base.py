@@ -45,7 +45,7 @@ def test_knowledge_upload_folders_company_rag_and_tenant_isolation(monkeypatch, 
     # 1. Seeded General folder appears in tree
     tree = client_a.get("/api/v1/knowledge/tree", headers=headers_a)
     assert tree.status_code == 200
-    assert any(f["name"] == "General" and f["document_count"] >= 1 for f in tree.json()["folders"])
+    assert any(f["name"] == "General" and f["document_count"] == 0 for f in tree.json()["folders"])
 
     # 2. Upload Tata/case_study.md and Tata/implementation_guide.md
     upload_resp = client_a.post(
@@ -159,7 +159,7 @@ def test_knowledge_zip_and_single_file_auto_create_and_enrich_lead(monkeypatch, 
     )
 
     # Import full ApexHealth zip -> creates ONE enriched Lead with merged fields
-    with open("data/test/apexhealth_bundle.zip", "rb") as f:
+    with open("tests/fixtures/apexhealth_bundle.zip", "rb") as f:
         zip_resp = client.post(
             "/api/v1/knowledge/import-zip",
             headers=headers,

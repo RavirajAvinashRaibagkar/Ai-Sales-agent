@@ -56,7 +56,7 @@ async def test_workflow_end_to_end_proposal(mock_crm):
         )
     )
 
-    rag = await get_initialized_rag_tool()
+    rag = await get_initialized_rag_tool("tests/fixtures/docs")
     engine = SalesWorkflowEngine(
         supervisor_agent=sup,
         crm_tool=mock_crm,

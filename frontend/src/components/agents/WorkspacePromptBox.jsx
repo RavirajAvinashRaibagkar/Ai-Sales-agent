@@ -27,12 +27,10 @@ export function WorkspacePromptBox({
     if (initialPrompt) setPrompt(initialPrompt);
   }, [initialPrompt]);
 
-  const samplePrompts = [
-    "Qualify LEAD-001.",
-    "Analyze Meridian Financial Group.",
-    "What competitive advantages do we have for financial sector clients?",
-    "Prepare a proposal for LEAD-001 for 50 seats using the Tata case study.",
-  ];
+  const firstLeadId = leads?.[0]?.lead_id || leads?.[0]?.id;
+  const samplePrompts = firstLeadId
+    ? [`Qualify ${firstLeadId}.`, `Prepare a proposal for ${firstLeadId}.`]
+    : [];
 
   const buildPayload = (queryText) => {
     const payload = {
@@ -133,7 +131,7 @@ export function WorkspacePromptBox({
                 handleSubmit();
               }
             }}
-            placeholder="e.g. Qualify LEAD-001 or Prepare a proposal for LEAD-001 for 50 seats..."
+            placeholder="Ask about a lead, proposal or competitor"
             disabled={isLoading}
             className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50/70 p-3 pr-24 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:focus:bg-slate-900"
           />

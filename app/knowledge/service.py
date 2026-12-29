@@ -26,7 +26,7 @@ from app.rag.ingestion.loader import (
     extract_text_from_bytes,
 )
 from app.schemas import Evidence, RetrievalMethod
-from app.services.storage import BASE_DIR, get_storage_backend, sanitize_filename, slugify_folder
+from app.services.storage import get_storage_backend, sanitize_filename, slugify_folder
 
 logger = get_logger(__name__)
 
@@ -36,7 +36,7 @@ class PayloadTooLargeError(ValueError):
 
 
 class KnowledgeService:
-    def ensure_general_folder_seeded(
+    def ensure_general_folder(
         self, organization_id: str, user_id: str | None = None
     ) -> None:
         factory = get_session_factory()
@@ -57,22 +57,6 @@ class KnowledgeService:
                 created_by=user_id,
             )
             session.add(general)
-            session.flush()
-            general_id = general.id
-
-        # Seed sample_documents into the General folder for this org
-        sample_dir = BASE_DIR / "data" / "sample_documents"
-        if sample_dir.is_dir():
-            for md_file in sorted(sample_dir.glob("*.md")):
-                raw_bytes = md_file.read_bytes()
-                doc = self.save_uploaded_document(
-                    organization_id=organization_id,
-                    user_id=user_id,
-                    filename=md_file.name,
-                    raw_bytes=raw_bytes,
-                    folder_id=general_id,
-                )
-                self.ingest_document(doc["id"], organization_id, sync_lead=False)
 
     def _folder_dict(self, folder: KnowledgeFolder, docs: list[dict[str, Any]]) -> dict[str, Any]:
         return {
@@ -105,7 +89,7 @@ class KnowledgeService:
         }
 
     def get_tree(self, organization_id: str, user_id: str | None = None) -> list[dict[str, Any]]:
-        self.ensure_general_folder_seeded(organization_id, user_id)
+        self.ensure_general_folder(organization_id, user_id)
         factory = get_session_factory()
         with factory() as session:
             folders = session.scalars(

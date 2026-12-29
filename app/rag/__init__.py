@@ -18,7 +18,7 @@ _INGESTED: set[str] = set()
 
 
 async def get_initialized_rag_tool(
-    sample_docs_dir: str = "data/sample_documents", organization_id: str | None = None
+    sample_docs_dir: str, organization_id: str | None = None
 ) -> RAGTool:
     """Returns a ready-to-use RAGTool with sample documents ingested."""
     from app.observability.logging import current_organization_id

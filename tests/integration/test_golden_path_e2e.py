@@ -14,6 +14,8 @@ from pathlib import Path
 import httpx
 from pptx import Presentation
 
+from tests.fixtures.crm_data import seed_demo_crm_for_org
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -83,13 +85,14 @@ def _stop_server(proc: subprocess.Popen[bytes]) -> None:
             proc.wait(timeout=5)
 
 
-def test_golden_path_real_server_restart_reject_and_tenant_isolation(tmp_path):
+def test_golden_path_real_server_restart_reject_and_tenant_isolation(tmp_path, monkeypatch):
     db_path = (tmp_path / "golden_path.db").as_posix()
     db_url = f"sqlite:///{db_path}"
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     log_path = tmp_path / "uvicorn.log"
 
+    monkeypatch.setenv("API_DATABASE_URL", db_url)
     proc = _start_server(db_url, port, log_path)
     try:
         with httpx.Client(base_url=base, timeout=30.0) as client:
@@ -104,6 +107,8 @@ def test_golden_path_real_server_restart_reject_and_tenant_isolation(tmp_path):
             )
             assert reg_demo.status_code == 201, reg_demo.text
             demo_user_id = reg_demo.json()["user"]["id"]
+            # The server ships empty, so insert this test's CRM records into its database
+            seed_demo_crm_for_org(reg_demo.json()["user"]["organization_id"])
             headers_demo = {"Authorization": f"Bearer {reg_demo.json()['access_token']}"}
 
             reg_other = client.post(
@@ -181,6 +186,12 @@ def test_golden_path_real_server_restart_reject_and_tenant_isolation(tmp_path):
             assert summary["approved_proposals"] == 1
             runs_list = client.get("/api/v1/agent/runs", headers=headers_demo).json()["runs"]
             assert any(r["run_id"] == run_id for r in runs_list)
+            upload = client.post(
+                "/api/v1/knowledge/documents/upload",
+                headers=headers_demo,
+                files=[("files", ("guide.md", b"# Guide\n\nSales reporting guide.", "text/markdown"))],
+            )
+            assert upload.status_code in (200, 201), upload.text
             tree = client.get("/api/v1/knowledge/tree", headers=headers_demo).json()
             docs = [d for folder in tree.get("folders", []) for d in folder.get("documents", [])]
             assert len(docs) > 0

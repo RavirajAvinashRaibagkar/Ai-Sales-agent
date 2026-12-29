@@ -65,7 +65,7 @@ async def test_simple_reranker():
 
 @pytest.mark.asyncio
 async def test_end_to_end_rag_tool():
-    tool = await get_initialized_rag_tool()
+    tool = await get_initialized_rag_tool("tests/fixtures/docs")
     res = await tool.search("sales reporting product guide", limit=3)
     assert res.success is True
     data = res.data

@@ -370,9 +370,9 @@ class LLMService:
         if name == "QualificationResult":
             return output_schema.model_validate(
                 {
-                    "lead_id": "LEAD-001",
+                    "lead_id": "",
                     "company_summary": "Prospect evaluated from verified CRM data records.",
-                    "pain_points": ["Manual reporting", "Quarterly forecast errors"],
+                    "pain_points": [],
                     "budget": None,
                     "timeline": None,
                     "qualification_factors": {"crm_verified": True, "need": "high"},

@@ -131,7 +131,7 @@ class SalesWorkflowEngine:
 
         lead_id = state.get("lead_id")
         if not lead_id:
-            m = re.search(r"\b(LEAD-\d{3,8})\b", clean_query, re.IGNORECASE)
+            m = re.search(r"\b(LEAD-(?:[A-F0-9]{6}|\d{3,8}))\b", clean_query, re.IGNORECASE)
             if m:
                 lead_id = m.group(1).upper()
 

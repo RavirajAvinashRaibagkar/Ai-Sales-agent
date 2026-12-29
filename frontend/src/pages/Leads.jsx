@@ -184,7 +184,8 @@ export function Leads() {
 
         <Button
           size="sm"
-          onClick={() => handleQualifyWithAI(leads[0]?.id || "LEAD-001")}
+          onClick={() => handleQualifyWithAI(leads[0].id)}
+          disabled={!leads.length}
           className="gap-2 font-semibold self-start sm:self-auto"
         >
           <Sparkles className="h-3.5 w-3.5" />

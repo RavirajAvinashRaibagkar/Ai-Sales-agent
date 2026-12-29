@@ -1,37 +1,14 @@
-"""
-Mock CRM Adapter — explicitly labeled as a mock/adapter.
-
-This implements CRMRepositoryProtocol with realistic seed data.
-It can be replaced by a PostgreSQL implementation or Salesforce/HubSpot
-adapter without changing any agent or service code.
-
-Seed entities:
-- LEAD-001, LEAD-002 (leads)
-- CUSTOMER-001 (customer)
-- DEAL-001 (deal)
-"""
+"""CRM records used by tests only. The application ships with no data."""
 
 from __future__ import annotations
 
-import uuid
-from copy import deepcopy
 from datetime import datetime
 from typing import Any
 
-from app.observability.logging import get_logger
-from app.schemas import (
-    CustomerData,
-    DealData,
-    InteractionData,
-    LeadData,
-)
+from sqlalchemy import select
 
-logger = get_logger(__name__)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Seed Data — deterministic, realistic CRM entities
-# ─────────────────────────────────────────────────────────────────────────────
+from app.database.api_store import get_session_factory
+from app.database.models.orm_models import Customer, Deal, Interaction, Lead
 
 _SEED_LEADS: dict[str, dict[str, Any]] = {
     "LEAD-001": {
@@ -166,98 +143,77 @@ _SEED_INTERACTIONS: list[dict[str, Any]] = [
 ]
 
 
-class MockCRMAdapter:
-    """
-    Mock CRM adapter with realistic seed data.
-
-    EXPLICITLY LABELED AS MOCK — not production functionality.
-    Replace with PostgreSQLCRMAdapter or SalesforceCRMAdapter for production.
-    """
-
-    def __init__(self) -> None:
-        self._leads: dict[str, dict[str, Any]] = deepcopy(_SEED_LEADS)
-        self._customers: dict[str, dict[str, Any]] = deepcopy(_SEED_CUSTOMERS)
-        self._deals: dict[str, dict[str, Any]] = deepcopy(_SEED_DEALS)
-        self._interactions: list[dict[str, Any]] = deepcopy(_SEED_INTERACTIONS)
-        self._notes: list[dict[str, Any]] = []
-
-    async def get_lead(self, lead_id: str, organization_id: str) -> LeadData | None:
-        data = self._leads.get(lead_id)
-        if not data:
-            logger.debug("Lead not found in mock CRM", lead_id=lead_id)
-            return None
-        return LeadData(**data)
-
-    async def get_customer(self, customer_id: str, organization_id: str) -> CustomerData | None:
-        data = self._customers.get(customer_id)
-        if not data:
-            return None
-        return CustomerData(**data)
-
-    async def get_deal(self, deal_id: str, organization_id: str) -> DealData | None:
-        data = self._deals.get(deal_id)
-        if not data:
-            return None
-        return DealData(**data)
-
-    async def get_interactions(
-        self,
-        organization_id: str,
-        lead_id: str | None = None,
-        customer_id: str | None = None,
-        limit: int = 20,
-    ) -> list[InteractionData]:
-        results = []
-        for interaction in self._interactions:
-            if lead_id and interaction.get("lead_id") == lead_id:
-                results.append(InteractionData(**interaction))
-            elif customer_id and interaction.get("customer_id") == customer_id:
-                results.append(InteractionData(**interaction))
-        return results[:limit]
-
-    async def update_lead(
-        self,
-        lead_id: str,
-        organization_id: str,
-        updates: dict,
-    ) -> LeadData | None:
-        if lead_id not in self._leads:
-            return None
-        for key, value in updates.items():
-            if key == "metadata" and isinstance(value, dict):
-                merged = dict(self._leads[lead_id].get("metadata") or {})
-                merged.update(value)
-                self._leads[lead_id]["metadata"] = merged
-            else:
-                self._leads[lead_id][key] = value
-        logger.info("Lead updated in mock CRM", lead_id=lead_id, fields=list(updates.keys()))
-        return LeadData(**self._leads[lead_id])
-
-    async def delete_lead(self, lead_id: str, organization_id: str) -> bool:
-        if lead_id not in self._leads:
-            return False
-        del self._leads[lead_id]
-        self._interactions = [i for i in self._interactions if i.get("lead_id") != lead_id]
-        logger.info("Lead deleted in mock CRM", lead_id=lead_id)
-        return True
-
-    async def add_note(
-        self,
-        organization_id: str,
-        note: str,
-        lead_id: str | None = None,
-        customer_id: str | None = None,
-    ) -> InteractionData:
-        interaction = {
-            "interaction_id": f"INT-{uuid.uuid4().hex[:6].upper()}",
-            "type": "note",
-            "subject": "Agent Note",
-            "notes": note,
-            "occurred_at": datetime.utcnow().isoformat(),
-            "lead_id": lead_id,
-            "customer_id": customer_id,
-        }
-        self._notes.append(interaction)
-        self._interactions.append(interaction)
-        logger.info("Note added to mock CRM", lead_id=lead_id, customer_id=customer_id)
-        return InteractionData(**interaction)
+def seed_demo_crm_for_org(organization_id: str) -> None:
+    """Seed initial CRM leads/customers/deals/interactions for an organization if none exist."""
+    factory = get_session_factory()
+    with factory.begin() as session:
+        existing = session.scalar(select(Lead.id).limit(1))
+        if existing is not None:
+            return
+        for lead_id, data in _SEED_LEADS.items():
+            session.add(
+                Lead(
+                    id=lead_id,
+                    organization_id=organization_id,
+                    company_name=data["company_name"],
+                    industry=data.get("industry"),
+                    company_size=data.get("company_size"),
+                    annual_revenue=data.get("annual_revenue"),
+                    contact_name=data.get("contact_name"),
+                    contact_email=data.get("contact_email"),
+                    contact_title=data.get("contact_title"),
+                    pain_points=data.get("pain_points", []),
+                    budget_range=data.get("budget_range"),
+                    timeline=data.get("timeline"),
+                    current_solution=data.get("current_solution"),
+                    status=data.get("status", "new"),
+                    score=data.get("score"),
+                    meta_data=data.get("metadata", {}),
+                )
+            )
+        for cust_id, data in _SEED_CUSTOMERS.items():
+            session.add(
+                Customer(
+                    id=cust_id,
+                    organization_id=organization_id,
+                    company_name=data["company_name"],
+                    industry=data.get("industry"),
+                    contract_value=data.get("contract_value"),
+                    contact_name=data.get("contact_name"),
+                    contact_email=data.get("contact_email"),
+                    account_manager=data.get("account_manager"),
+                    products=data.get("products", []),
+                    meta_data=data.get("metadata", {}),
+                )
+            )
+        # PostgreSQL enforces foreign keys: leads and customers must exist before deals.
+        session.flush()
+        for deal_id, data in _SEED_DEALS.items():
+            session.add(
+                Deal(
+                    id=deal_id,
+                    organization_id=organization_id,
+                    name=data["name"],
+                    stage=data.get("stage", "prospecting"),
+                    value=data.get("value"),
+                    currency=data.get("currency", "USD"),
+                    lead_id=data.get("lead_id"),
+                    customer_id=data.get("customer_id"),
+                    probability=data.get("probability"),
+                    close_date=data.get("close_date"),
+                    meta_data=data.get("metadata", {}),
+                )
+            )
+        for item in _SEED_INTERACTIONS:
+            session.add(
+                Interaction(
+                    id=item["interaction_id"],
+                    organization_id=organization_id,
+                    type=item["type"],
+                    subject=item.get("subject"),
+                    notes=item.get("notes"),
+                    occurred_at=item.get("occurred_at"),
+                    lead_id=item.get("lead_id"),
+                    customer_id=item.get("customer_id"),
+                )
+            )
