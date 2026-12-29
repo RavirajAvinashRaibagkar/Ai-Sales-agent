@@ -436,14 +436,20 @@ class KnowledgeService:
         organization_id: str,
         user_id: str | None,
         zip_bytes: bytes,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         imported: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
             for info in zf.infolist():
                 if info.is_dir():
                     continue
                 parts = [p for p in info.filename.replace("\\", "/").split("/") if p and p != "."]
-                if not parts or any(p == ".." for p in parts):
+                if not parts:
+                    continue
+                if any(p == ".." for p in parts):
+                    skipped.append(
+                        {"filename": info.filename, "reason": "Invalid or unsafe archive path"}
+                    )
                     continue
                 if len(parts) >= 2:
                     folder_name = parts[-2]
@@ -465,10 +471,12 @@ class KnowledgeService:
                     if refreshed:
                         imported.append(refreshed)
                 except (UnsupportedFileError, PayloadTooLargeError, ValueError) as exc:
+                    reason = str(exc)
+                    skipped.append({"filename": info.filename, "reason": reason})
                     logger.warning(
-                        "Skipped zip entry during import", entry=info.filename, reason=str(exc)
+                        "Skipped zip entry during import", entry=info.filename, reason=reason
                     )
-        return imported
+        return {"documents": imported, "skipped": skipped}
 
     def get_document(self, organization_id: str, doc_id: str) -> dict[str, Any] | None:
         factory = get_session_factory()

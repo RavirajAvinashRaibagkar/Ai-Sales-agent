@@ -56,6 +56,7 @@ class SalesIntelligenceAgent:
         lead_id: str | None = None,
         customer_id: str | None = None,
         organization_id: str = "org-default",
+        company_hint: str | None = None,
     ) -> IntelligenceResult:
         """
         Analyze an account or opportunity combining CRM and document evidence.
@@ -109,9 +110,9 @@ class SalesIntelligenceAgent:
                 search_query = f"{query} {' '.join(lead.pain_points)}"
             rag_res = await self._rag.search(
                 search_query,
-                limit=4,
+                limit=6,
                 organization_id=organization_id,
-                company_hint=lead.company_name if lead else None,
+                company_hint=(lead.company_name if lead else None) or company_hint,
             )
             if rag_res.success and rag_res.data:
                 evidence_list = rag_res.data.get("evidence", [])
@@ -139,11 +140,7 @@ class SalesIntelligenceAgent:
 
         settings = get_settings()
 
-        if not settings.llm.google_api_key or settings.llm.google_api_key in {
-            "your_google_api_key_here",
-            "test_key",
-            "",
-        }:
+        if not (settings.llm.has_valid_google_key or settings.llm.has_valid_groq_key):
             # Deterministic construction for offline/test environments
             insights: list[SalesInsight] = []
 
@@ -182,6 +179,14 @@ class SalesIntelligenceAgent:
                 )
             )
 
+            summary_text = (
+                f"Based on {evidence_list[0].title}: {evidence_list[0].content[:240]}"
+                if evidence_list and not lead
+                else (
+                    f"Opportunity analysis for {lead.company_name if lead else 'account'} "
+                    "indicates strong solution fit with verified documentation."
+                )
+            )
             result = IntelligenceResult(
                 lead_id=lead_id,
                 customer_id=customer_id,
@@ -189,7 +194,7 @@ class SalesIntelligenceAgent:
                 crm_facts=crm_facts,
                 document_facts=[f"{ev.title}: {ev.content[:100]}..." for ev in evidence_list],
                 evidence=evidence_list,
-                summary=f"Opportunity analysis for {lead.company_name if lead else 'account'} indicates strong solution fit with verified documentation.",
+                summary=summary_text,
                 recommended_actions=[
                     "Validate decision maker timeline in next discovery call.",
                     "Present ROI model highlighting spreadsheet elimination.",

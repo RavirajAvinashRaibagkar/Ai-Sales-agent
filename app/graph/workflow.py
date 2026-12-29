@@ -322,6 +322,7 @@ class SalesWorkflowEngine:
             lead_id=state.get("lead_id"),
             customer_id=state.get("customer_id"),
             organization_id=state.get("organization_id", "org-default"),
+            company_hint=state.get("company_name_hint"),
         )
         latency = (time.perf_counter() - t0) * 1000
         tools = list(state.get("tool_results") or []) + [
