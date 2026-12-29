@@ -49,3 +49,22 @@ def test_bug3_empty_and_scanned_pdf_marked_failed_never_indexed_with_zero_chunks
     assert res_pdf["status"] == "failed"
     assert res_pdf["chunk_count"] == 0
     assert "text" in (res_pdf["error"] or "").lower()
+
+
+def test_bug4_heading_only_markdown_keeps_heading_as_content() -> None:
+    from app.rag.ingestion.chunker import MarkdownSectionChunker
+
+    chunker = MarkdownSectionChunker(max_chunk_size=500, chunk_overlap=50)
+    md = "# Executive Summary\n\n## Architecture Overview\n"
+    chunks = chunker.chunk_document(
+        document_id="doc_h",
+        document_version_id="v1",
+        source="headings.md",
+        title="Headings",
+        text=md,
+    )
+    assert len(chunks) == 2
+    assert chunks[0].section == "Executive Summary"
+    assert "Executive Summary" in chunks[0].content
+    assert chunks[1].section == "Architecture Overview"
+    assert "Architecture Overview" in chunks[1].content

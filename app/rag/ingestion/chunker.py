@@ -87,7 +87,7 @@ class MarkdownSectionChunker:
             while idx < len(parts):
                 sec_header = parts[idx].strip().lstrip("#").strip()
                 sec_body = parts[idx + 1].strip() if idx + 1 < len(parts) else ""
-                raw_sections.append((sec_header, sec_body))
+                raw_sections.append((sec_header, sec_body or sec_header))
                 idx += 2
 
         chunk_idx = 0
