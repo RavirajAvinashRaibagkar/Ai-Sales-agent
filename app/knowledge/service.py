@@ -347,6 +347,12 @@ class KnowledgeService:
         try:
             raw_bytes = get_storage_backend().read_bytes(storage_path)
             text = extract_text_from_bytes(filename, raw_bytes)
+            if not text.strip():
+                if Path(filename).suffix.lower() == ".pdf":
+                    raise ValueError(
+                        "PDF contains no extractable text (scanned images without OCR are not supported)"
+                    )
+                raise ValueError("Document contains no extractable text content")
             chunker = MarkdownSectionChunker(
                 max_chunk_size=get_settings().rag.chunk_size,
                 chunk_overlap=get_settings().rag.chunk_overlap,
@@ -359,6 +365,8 @@ class KnowledgeService:
                 text=text,
                 base_metadata={"folder": folder_name, "organization_id": organization_id},
             )
+            if not chunks:
+                raise ValueError("Document produced no indexable text chunks")
             with factory.begin() as session:
                 doc = session.scalar(
                     select(KnowledgeDocument).where(
