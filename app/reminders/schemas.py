@@ -238,6 +238,37 @@ class NotificationResponse(BaseModel):
     created_at: datetime
 
 
+class TeammateSummary(BaseModel):
+    id: str
+    full_name: str
+    email: str
+    role: str
+
+
+class DirectNotificationCreate(BaseModel):
+    recipient_user_id: str = Field(..., min_length=1, max_length=64)
+    title: str = Field(..., min_length=1, max_length=200)
+    body: str = Field(..., min_length=1, max_length=2000)
+    related_entity_type: ReminderEntityType | None = None
+    related_entity_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("title")
+    @classmethod
+    def _clean_notif_title(cls, v: str) -> str:
+        cleaned = sanitize_reminder_text(v, max_len=200)
+        if not cleaned:
+            raise ValueError("title cannot be empty")
+        return cleaned
+
+    @field_validator("body")
+    @classmethod
+    def _clean_notif_body(cls, v: str) -> str:
+        cleaned = sanitize_reminder_text(v, max_len=2000)
+        if not cleaned:
+            raise ValueError("body cannot be empty")
+        return cleaned
+
+
 class NotificationListResponse(BaseModel):
     items: list[NotificationResponse]
     unread_count: int

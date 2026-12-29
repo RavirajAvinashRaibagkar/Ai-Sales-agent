@@ -12,6 +12,7 @@ from app.auth.rate_limit import SlidingWindowRateLimiter
 from app.config.settings import get_settings
 from app.reminders.scheduler import get_reminder_scheduler
 from app.reminders.schemas import (
+    DirectNotificationCreate,
     NotificationListResponse,
     NotificationResponse,
     ReminderCreate,
@@ -20,6 +21,7 @@ from app.reminders.schemas import (
     ReminderSnoozeRequest,
     ReminderSummaryResponse,
     ReminderUpdate,
+    TeammateSummary,
 )
 from app.reminders.service import ReminderService
 
@@ -49,12 +51,15 @@ def create_reminder(
             detail=f"Reminder creation rate limit exceeded; retry in {retry_after}s",
             headers={"Retry-After": str(retry_after)},
         )
-    return _service().create_reminder(
-        tenant_id=current_user.organization_id,
-        actor_id=current_user.user_id,
-        actor_role=current_user.role,
-        payload=payload,
-    )
+    try:
+        return _service().create_reminder(
+            tenant_id=current_user.organization_id,
+            actor_id=current_user.user_id,
+            actor_role=current_user.role,
+            payload=payload,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/reminders/summary", response_model=ReminderSummaryResponse)
@@ -225,6 +230,30 @@ def mark_all_notifications_read(current_user: AuthUser = Depends(get_current_use
         user_id=current_user.user_id,
     )
     return {"marked_read": count}
+
+
+@router.get("/notifications/teammates", response_model=list[TeammateSummary])
+def list_notification_teammates(current_user: AuthUser = Depends(get_current_user)):
+    return _service().list_teammates(tenant_id=current_user.organization_id)
+
+
+@router.post(
+    "/notifications/send",
+    response_model=NotificationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def send_direct_notification(
+    payload: DirectNotificationCreate,
+    current_user: AuthUser = Depends(get_current_user),
+):
+    try:
+        return _service().send_direct_notification(
+            tenant_id=current_user.organization_id,
+            actor_id=current_user.user_id,
+            payload=payload,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @health_router.get("/health/scheduler")

@@ -416,3 +416,93 @@ async def test_nlp_parser_and_supervisor_chat_workflow(tmp_path, monkeypatch):
         assert res_data["intent"] == "reminder"
         assert res_data["reminder_result"]["reminder"]["related_entity_id"] == "LEAD-901"
         assert "IST" in res_data["reminder_result"]["reminder"]["due_at_local"]
+
+
+def test_teammate_direct_notification_and_tenant_isolation(tmp_path, monkeypatch):
+    _reset_db(tmp_path, monkeypatch, "reminders_teammate.db")
+
+    with TestClient(fastapi_app.app) as client:
+        org_a_headers, _ = _register_and_headers(client, "admin@orga.test", "Org A")
+        rep_resp = client.post(
+            "/api/v1/auth/users",
+            headers=org_a_headers,
+            json={
+                "email": "rep@orga.test",
+                "full_name": "Rep Alpha",
+                "role": "rep",
+                "password": "TempPassword123!",
+            },
+        )
+        assert rep_resp.status_code == 201, rep_resp.text
+        rep_id = rep_resp.json()["id"]
+
+        # Log in as rep and update password (required when must_change_password=True)
+        rep_login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "rep@orga.test", "password": "TempPassword123!"},
+        )
+        assert rep_login.status_code == 200
+        rep_headers = {"Authorization": f"Bearer {rep_login.json()['access_token']}"}
+        pw_change = client.post(
+            "/api/v1/auth/change-password",
+            headers=rep_headers,
+            json={
+                "current_password": "TempPassword123!",
+                "new_password": "NewStrongPassword123!",
+            },
+        )
+        assert pw_change.status_code == 200
+
+        org_b_headers, _ = _register_and_headers(client, "admin@orgb.test", "Org B")
+        org_b_me = client.get("/api/v1/auth/me", headers=org_b_headers).json()
+
+        # Teammates list is scoped to Org A only
+        tm_resp = client.get("/api/v1/notifications/teammates", headers=org_a_headers)
+        assert tm_resp.status_code == 200
+        tm_ids = {t["id"] for t in tm_resp.json()}
+        assert rep_id in tm_ids
+        assert org_b_me["id"] not in tm_ids
+
+        # Send direct notification to Org A rep
+        send_resp = client.post(
+            "/api/v1/notifications/send",
+            headers=org_a_headers,
+            json={
+                "recipient_user_id": rep_id,
+                "title": "Review Acme Proposal",
+                "body": "Please check pricing before 5 PM.",
+            },
+        )
+        assert send_resp.status_code == 201, send_resp.text
+        assert send_resp.json()["user_id"] == rep_id
+
+        rep_notifs = client.get("/api/v1/notifications", headers=rep_headers)
+        assert rep_notifs.status_code == 200
+        assert rep_notifs.json()["unread_count"] == 1
+        assert rep_notifs.json()["items"][0]["title"] == "Review Acme Proposal"
+
+        # Cross-tenant notification target is rejected
+        cross_send = client.post(
+            "/api/v1/notifications/send",
+            headers=org_a_headers,
+            json={
+                "recipient_user_id": org_b_me["id"],
+                "title": "Cross Tenant",
+                "body": "Should fail",
+            },
+        )
+        assert cross_send.status_code == 404
+
+        # Cross-tenant reminder owner assignment is rejected
+        due_future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+        cross_rem = client.post(
+            "/api/v1/reminders",
+            headers=org_a_headers,
+            json={
+                "title": "Cross Tenant Reminder",
+                "due_at": due_future,
+                "user_id": org_b_me["id"],
+            },
+        )
+        assert cross_rem.status_code == 404
+

@@ -20,6 +20,7 @@ from app.reminders.models import (
 )
 from app.reminders.repository import ReminderRepository
 from app.reminders.schemas import (
+    DirectNotificationCreate,
     NotificationListResponse,
     NotificationResponse,
     ReminderCreate,
@@ -28,6 +29,7 @@ from app.reminders.schemas import (
     ReminderSnoozeRequest,
     ReminderSummaryResponse,
     ReminderUpdate,
+    TeammateSummary,
     ensure_utc_dt,
 )
 
@@ -138,6 +140,25 @@ class ReminderService:
     def is_manager(role: str | None) -> bool:
         return (role or "").strip().lower() in _MANAGER_ROLES
 
+    @staticmethod
+    def _validate_org_user(*, tenant_id: str, user_id: str):
+        from sqlalchemy import select
+        from app.database.api_store import get_session_factory
+        from app.database.models.orm_models import User
+
+        factory = get_session_factory()
+        with factory() as session:
+            user = session.scalar(
+                select(User).where(
+                    User.id == user_id,
+                    User.organization_id == tenant_id,
+                    User.is_active.is_(True),
+                )
+            )
+            if not user:
+                raise LookupError("Teammate not found in organization")
+            return user
+
     def create_reminder(
         self,
         *,
@@ -146,9 +167,12 @@ class ReminderService:
         actor_role: str,
         payload: ReminderCreate,
     ) -> ReminderResponse:
-        owner_id = (
-            payload.user_id if (payload.user_id and self.is_manager(actor_role)) else actor_id
-        )
+        if payload.user_id and self.is_manager(actor_role):
+            if payload.user_id != actor_id:
+                self._validate_org_user(tenant_id=tenant_id, user_id=payload.user_id)
+            owner_id = payload.user_id
+        else:
+            owner_id = actor_id
         fields = {
             "title": payload.title,
             "description": payload.description,
@@ -483,3 +507,81 @@ class ReminderService:
 
     def mark_all_notifications_read(self, *, tenant_id: str, user_id: str) -> int:
         return self._repo.mark_all_notifications_read(tenant_id=tenant_id, user_id=user_id)
+
+    def list_teammates(self, *, tenant_id: str) -> list[TeammateSummary]:
+        from sqlalchemy import select
+        from app.database.api_store import get_session_factory
+        from app.database.models.orm_models import User
+
+        factory = get_session_factory()
+        with factory() as session:
+            users = list(
+                session.scalars(
+                    select(User)
+                    .where(User.organization_id == tenant_id, User.is_active.is_(True))
+                    .order_by(User.name.asc())
+                )
+            )
+            return [
+                TeammateSummary(
+                    id=u.id,
+                    full_name=u.name,
+                    email=u.email,
+                    role=u.role,
+                )
+                for u in users
+            ]
+
+    def send_direct_notification(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str,
+        payload: DirectNotificationCreate,
+    ) -> NotificationResponse:
+        self._validate_org_user(tenant_id=tenant_id, user_id=payload.recipient_user_id)
+        now = datetime.now(timezone.utc)
+        reminder = self._repo.create(
+            tenant_id=tenant_id,
+            user_id=payload.recipient_user_id,
+            created_by=actor_id,
+            fields={
+                "title": payload.title,
+                "description": payload.body,
+                "type": ReminderType.MANUAL.value,
+                "due_at": now,
+                "timezone": "Asia/Kolkata",
+                "status": ReminderStatus.SENT.value,
+                "priority": ReminderPriority.MEDIUM.value,
+                "channel": ReminderChannel.IN_APP.value,
+                "related_entity_type": payload.related_entity_type.value
+                if payload.related_entity_type
+                else None,
+                "related_entity_id": payload.related_entity_id,
+                "source": ReminderSource.USER.value,
+                "attempts": 0,
+            },
+        )
+        n = self._repo.create_notification(
+            tenant_id=tenant_id,
+            user_id=payload.recipient_user_id,
+            reminder_id=reminder.id,
+            title=payload.title,
+            body=payload.body,
+            related_entity_type=payload.related_entity_type.value
+            if payload.related_entity_type
+            else None,
+            related_entity_id=payload.related_entity_id,
+        )
+        return NotificationResponse(
+            id=n.id,
+            tenant_id=n.tenant_id,
+            user_id=n.user_id,
+            reminder_id=n.reminder_id,
+            title=n.title,
+            body=n.body,
+            related_entity_type=n.related_entity_type,
+            related_entity_id=n.related_entity_id,
+            is_read=n.is_read,
+            created_at=n.created_at,
+        )

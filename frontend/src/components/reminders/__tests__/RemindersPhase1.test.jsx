@@ -41,6 +41,8 @@ vi.mock("@/services/reminderService", () => ({
     completeReminder: vi.fn(),
     snoozeReminder: vi.fn(),
     cancelReminder: vi.fn(),
+    listTeammates: vi.fn(),
+    sendNotification: vi.fn(),
   },
 }));
 
@@ -206,5 +208,90 @@ describe("Phase 1 Reminder UI Components", () => {
     expect(reminderService.createReminder.mock.calls[0][0].title).toBe(
       "Call CFO",
     );
+  });
+
+  it("NotificationBell requests browser permission, fires browser notification, and sends to teammate", async () => {
+    window.sessionStorage.clear();
+    const ctorSpy = vi.fn();
+    class FakeNotification {
+      static permission = "default";
+      static requestPermission = vi.fn(async () => {
+        FakeNotification.permission = "granted";
+        return "granted";
+      });
+      constructor(title, opts) {
+        ctorSpy(title, opts);
+      }
+    }
+    const origNotification = window.Notification;
+    window.Notification = FakeNotification;
+
+    try {
+      reminderService.listNotifications.mockResolvedValue({
+        items: [
+          {
+            id: "n_browser_1",
+            reminder_id: "rem_1",
+            title: "Deal Follow-up",
+            body: "Call Acme at 3 PM",
+            is_read: false,
+          },
+        ],
+        unread_count: 1,
+        total: 1,
+      });
+      reminderService.listTeammates.mockResolvedValue([
+        {
+          id: "usr_2",
+          full_name: "Priya Manager",
+          email: "priya@acme.test",
+          role: "manager",
+        },
+      ]);
+      reminderService.sendNotification.mockResolvedValue({
+        id: "n_sent_1",
+        title: "Heads up",
+        body: "Check quote",
+      });
+
+      wrap(<NotificationBell />);
+
+      await screen.findByTestId("notification-unread-badge");
+      fireEvent.click(screen.getByLabelText("Open notifications"));
+
+      await waitFor(() => {
+        expect(FakeNotification.requestPermission).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(ctorSpy).toHaveBeenCalledWith("Deal Follow-up", {
+          body: "Call Acme at 3 PM",
+          tag: "n_browser_1",
+        });
+      });
+
+      fireEvent.click(screen.getByLabelText("Notify teammate"));
+      await screen.findByText(/Priya Manager/i);
+
+      fireEvent.change(screen.getByLabelText("Select teammate"), {
+        target: { value: "usr_2" },
+      });
+      fireEvent.change(screen.getByLabelText("Notification title"), {
+        target: { value: "Heads up" },
+      });
+      fireEvent.change(screen.getByLabelText("Notification message"), {
+        target: { value: "Check quote" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
+
+      await waitFor(() => {
+        expect(reminderService.sendNotification).toHaveBeenCalledWith({
+          recipient_user_id: "usr_2",
+          title: "Heads up",
+          body: "Check quote",
+        });
+      });
+    } finally {
+      window.Notification = origNotification;
+    }
   });
 });

@@ -44,6 +44,14 @@ export const reminderService = {
   async markAllNotificationsRead() {
     return apiClient.post("/api/v1/notifications/read-all", {});
   },
+
+  async listTeammates() {
+    return apiClient.get("/api/v1/notifications/teammates");
+  },
+
+  async sendNotification(payload) {
+    return apiClient.post("/api/v1/notifications/send", payload);
+  },
 };
 
 export default reminderService;

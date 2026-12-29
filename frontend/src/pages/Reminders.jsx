@@ -2,6 +2,9 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlarmClock,
+  Bell,
+  BellOff,
+  BellRing,
   CheckCircle2,
   Clock,
   Pencil,
@@ -28,6 +31,10 @@ import {
 import { ReminderModal } from "@/components/reminders/ReminderModal";
 import { reminderService } from "@/services/reminderService";
 import { useToast } from "@/context/ToastContext";
+import {
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+} from "@/utils/browserNotifications";
 
 export function Reminders() {
   const queryClient = useQueryClient();
@@ -39,6 +46,22 @@ export function Reminders() {
   const [typeFilter, setTypeFilter] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingReminder, setEditingReminder] = useState(null);
+  const [notifPermission, setNotifPermission] = useState(() =>
+    getBrowserNotificationPermission(),
+  );
+
+  const handleEnableBrowserAlerts = async () => {
+    const perm = await requestBrowserNotificationPermission();
+    setNotifPermission(perm);
+    if (perm === "granted") {
+      addToast("Browser notifications enabled.");
+    } else if (perm === "denied") {
+      addToast(
+        "Browser notifications are blocked. Allow them in your browser site settings.",
+        "error",
+      );
+    }
+  };
 
   const { data: summary } = useQuery({
     queryKey: ["reminders-summary"],
@@ -146,17 +169,46 @@ export function Reminders() {
           </p>
         </div>
 
-        <Button
-          size="sm"
-          onClick={() => {
-            setEditingReminder(null);
-            setModalOpen(true);
-          }}
-          className="gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold self-start sm:self-auto"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          New Reminder
-        </Button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {notifPermission !== "unsupported" && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleEnableBrowserAlerts}
+              disabled={notifPermission === "granted"}
+              className="gap-1.5 text-xs"
+            >
+              {notifPermission === "granted" ? (
+                <>
+                  <BellRing className="h-3.5 w-3.5 text-emerald-500" />
+                  Alerts On
+                </>
+              ) : notifPermission === "denied" ? (
+                <>
+                  <BellOff className="h-3.5 w-3.5 text-rose-500" />
+                  Alerts Blocked
+                </>
+              ) : (
+                <>
+                  <Bell className="h-3.5 w-3.5" />
+                  Enable Alerts
+                </>
+              )}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            onClick={() => {
+              setEditingReminder(null);
+              setModalOpen(true);
+            }}
+            className="gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Reminder
+          </Button>
+        </div>
       </div>
 
       {/* Summary Cards */}
@@ -189,52 +241,58 @@ export function Reminders() {
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-        <div className="relative flex-1">
+        <div className="relative flex-1 min-w-[240px]">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <Input
             aria-label="Search reminders"
             placeholder="Search reminders by title or entity ID..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
+            className="pl-9 w-full"
           />
         </div>
-        <Select
-          aria-label="Filter by status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="">All Statuses</option>
-          <option value="PENDING">Pending</option>
-          <option value="SNOOZED">Snoozed</option>
-          <option value="SENT">Sent</option>
-          <option value="DONE">Done</option>
-          <option value="CANCELLED">Cancelled</option>
-          <option value="FAILED">Failed</option>
-        </Select>
-        <Select
-          aria-label="Filter by priority"
-          value={priorityFilter}
-          onChange={(e) => setPriorityFilter(e.target.value)}
-        >
-          <option value="">All Priorities</option>
-          <option value="HIGH">High</option>
-          <option value="MEDIUM">Medium</option>
-          <option value="LOW">Low</option>
-        </Select>
-        <Select
-          aria-label="Filter by type"
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-        >
-          <option value="">All Types</option>
-          <option value="MANUAL">Manual</option>
-          <option value="PROPOSAL_FOLLOWUP">Proposal Follow-up</option>
-          <option value="QUOTE_EXPIRY">Quote Expiry</option>
-          <option value="MEETING_PREP">Meeting Prep</option>
-          <option value="DEAL_STALE">Stale Deal</option>
-          <option value="APPROVAL_PENDING">Approval Pending</option>
-        </Select>
+        <div className="w-full sm:w-44 shrink-0">
+          <Select
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="">All Statuses</option>
+            <option value="PENDING">Pending</option>
+            <option value="SNOOZED">Snoozed</option>
+            <option value="SENT">Sent</option>
+            <option value="DONE">Done</option>
+            <option value="CANCELLED">Cancelled</option>
+            <option value="FAILED">Failed</option>
+          </Select>
+        </div>
+        <div className="w-full sm:w-40 shrink-0">
+          <Select
+            aria-label="Filter by priority"
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}
+          >
+            <option value="">All Priorities</option>
+            <option value="HIGH">High</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="LOW">Low</option>
+          </Select>
+        </div>
+        <div className="w-full sm:w-44 shrink-0">
+          <Select
+            aria-label="Filter by type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+          >
+            <option value="">All Types</option>
+            <option value="MANUAL">Manual</option>
+            <option value="PROPOSAL_FOLLOWUP">Proposal Follow-up</option>
+            <option value="QUOTE_EXPIRY">Quote Expiry</option>
+            <option value="MEETING_PREP">Meeting Prep</option>
+            <option value="DEAL_STALE">Stale Deal</option>
+            <option value="APPROVAL_PENDING">Approval Pending</option>
+          </Select>
+        </div>
       </div>
 
       {error && (

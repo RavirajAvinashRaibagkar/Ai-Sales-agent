@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { X, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAuth } from "@/context/AuthContext";
+import { reminderService } from "@/services/reminderService";
 
 const TIMEZONES = [
   "Asia/Kolkata",
@@ -24,6 +27,11 @@ export function ReminderModal({
   onClose,
   onSubmit,
 }) {
+  const { user } = useAuth();
+  const isManager = ["admin", "manager"].includes(
+    String(user?.role || "").toLowerCase(),
+  );
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [dueLocalInput, setDueLocalInput] = useState(defaultLocalDatetime);
@@ -33,7 +41,14 @@ export function ReminderModal({
   const [recurrenceRule, setRecurrenceRule] = useState("");
   const [entityType, setEntityType] = useState("");
   const [entityId, setEntityId] = useState("");
+  const [assigneeId, setAssigneeId] = useState("");
   const [validationError, setValidationError] = useState("");
+
+  const { data: teammates = [] } = useQuery({
+    queryKey: ["notifications", "teammates"],
+    queryFn: () => reminderService.listTeammates(),
+    enabled: Boolean(open && isManager && !initialReminder),
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -64,6 +79,7 @@ export function ReminderModal({
       setRecurrenceRule("");
       setEntityType("");
       setEntityId("");
+      setAssigneeId("");
     }
   }, [open, initialReminder]);
 
@@ -91,6 +107,7 @@ export function ReminderModal({
       recurrence_rule: recurrenceRule || null,
       related_entity_type: entityType || null,
       related_entity_id: entityId.trim() || null,
+      ...(assigneeId && !initialReminder ? { user_id: assigneeId } : {}),
     });
   };
 
@@ -279,6 +296,30 @@ export function ReminderModal({
               />
             </div>
           </div>
+
+          {isManager && !initialReminder && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="rem-assignee"
+                className="font-medium text-slate-700 dark:text-slate-300"
+              >
+                Assign to teammate (optional)
+              </label>
+              <select
+                id="rem-assignee"
+                value={assigneeId}
+                onChange={(e) => setAssigneeId(e.target.value)}
+                className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              >
+                <option value="">Myself</option>
+                {teammates.map((tm) => (
+                  <option key={tm.id} value={tm.id}>
+                    {tm.full_name} ({tm.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label
