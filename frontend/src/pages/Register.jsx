@@ -103,7 +103,8 @@ export function Register() {
               </label>
               <Input
                 id="reg-name"
-                placeholder="Raviraj Kulkarni"
+                placeholder="Enter Name here"
+                className="placeholder:opacity-50"
                 {...register("full_name")}
               />
               {errors.full_name && (
@@ -122,7 +123,8 @@ export function Register() {
               </label>
               <Input
                 id="reg-org"
-                placeholder="Acme Revenue Ops"
+                placeholder="Company Name here"
+                className="placeholder:opacity-50"
                 {...register("organization_name")}
               />
               {errors.organization_name && (
