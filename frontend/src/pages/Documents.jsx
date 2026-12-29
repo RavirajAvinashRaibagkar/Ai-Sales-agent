@@ -212,13 +212,23 @@ export function Documents() {
   const uploadMut = useMutation({
     mutationFn: ({ files, folderId, folderName }) =>
       documentService.uploadDocuments({ files, folderId, folderName }),
+    onMutate: () => setZipSkipped([]),
     onSuccess: async (res) => {
       setUploadNewFolderName("");
       await queryClient.cancelQueries({ queryKey: ["knowledge-tree"] });
       await queryClient.invalidateQueries({ queryKey: ["knowledge-tree"] });
       queryClient.invalidateQueries({ queryKey: ["leads"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] });
-      addToast(`Uploaded ${res?.total || 1} document(s); indexing started.`);
+      const skipped = res?.skipped || [];
+      setZipSkipped(skipped);
+      if (skipped.length > 0) {
+        addToast(
+          `Uploaded ${res?.total || 0} document(s); skipped ${skipped.length} unsupported or invalid file(s).`,
+          "error",
+        );
+      } else {
+        addToast(`Uploaded ${res?.total || 1} document(s); indexing started.`);
+      }
     },
     onError: (err) => addToast(err.message || "Upload failed", "error"),
   });
@@ -456,7 +466,7 @@ export function Documents() {
       {zipSkipped.length > 0 && (
         <Alert
           variant="warning"
-          title={`Skipped ${zipSkipped.length} file${zipSkipped.length === 1 ? "" : "s"} during ZIP import`}
+          title={`Skipped ${zipSkipped.length} file${zipSkipped.length === 1 ? "" : "s"}`}
           onClose={() => setZipSkipped([])}
         >
           <ul className="mt-1 list-disc pl-5 space-y-1">

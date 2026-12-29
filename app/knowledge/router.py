@@ -107,31 +107,49 @@ async def upload_documents(
         raise HTTPException(status_code=400, detail="At least one file is required")
 
     created: list[dict] = []
+    skipped: list[dict[str, str]] = []
+    first_error: tuple[int, str] | None = None
+
     for upload in files:
+        filename = upload.filename or "document.txt"
         raw = await upload.read()
         try:
             doc = knowledge_service.save_uploaded_document(
                 organization_id=current_user.organization_id,
                 user_id=current_user.user_id,
-                filename=upload.filename or "document.txt",
+                filename=filename,
                 raw_bytes=raw,
                 folder_id=folder_id,
                 folder_name=folder_name,
             )
-            background_tasks.add_task(
-                knowledge_service.ingest_document, doc["id"], current_user.organization_id
-            )
             created.append(doc)
         except PayloadTooLargeError as exc:
-            raise HTTPException(status_code=413, detail=str(exc)) from exc
+            first_error = first_error or (413, str(exc))
+            skipped.append({"filename": filename, "reason": str(exc)})
         except UnsupportedFileError as exc:
-            raise HTTPException(status_code=415, detail=str(exc)) from exc
+            first_error = first_error or (415, str(exc))
+            skipped.append({"filename": filename, "reason": str(exc)})
         except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            first_error = first_error or (404, str(exc))
+            skipped.append({"filename": filename, "reason": str(exc)})
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            first_error = first_error or (400, str(exc))
+            skipped.append({"filename": filename, "reason": str(exc)})
 
-    return {"documents": created, "total": len(created)}
+    if not created and first_error is not None:
+        raise HTTPException(status_code=first_error[0], detail=first_error[1])
+
+    for doc in created:
+        background_tasks.add_task(
+            knowledge_service.ingest_document, doc["id"], current_user.organization_id
+        )
+
+    return {
+        "documents": created,
+        "total": len(created),
+        "skipped": skipped,
+        "skipped_count": len(skipped),
+    }
 
 
 @router.post("/import-zip", status_code=status.HTTP_201_CREATED)
